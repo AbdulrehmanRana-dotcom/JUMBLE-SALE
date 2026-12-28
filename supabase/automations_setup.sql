@@ -93,9 +93,13 @@ BEGIN
       AND char_length(trim(COALESCE(d.description, ''))) >= 10
       AND COALESCE(cardinality(d.image_urls), 0) >= 1
       AND (
-        d.original_price IS NULL
-        OR d.discount_price IS NULL
-        OR (d.original_price > 0 AND d.discount_price > 0 AND d.original_price > d.discount_price)
+        NULLIF(to_jsonb(d)->>'original_price', '') IS NULL
+        OR NULLIF(to_jsonb(d)->>'discount_price', '') IS NULL
+        OR (
+          (to_jsonb(d)->>'original_price')::NUMERIC > 0
+          AND (to_jsonb(d)->>'discount_price')::NUMERIC > 0
+          AND (to_jsonb(d)->>'original_price')::NUMERIC > (to_jsonb(d)->>'discount_price')::NUMERIC
+        )
       )
       AND NOT (lower(d.title || ' ' || d.description) ~ '(scam|fake money|free money|asdfgh|lorem ipsum)')
       AND EXISTS (

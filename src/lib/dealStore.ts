@@ -553,6 +553,38 @@ export async function getLocalBrandDeals(brandId?: string): Promise<Deal[]> {
   }
 }
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function buildSupabaseDealPayload(deal: Deal): Record<string, any> {
+  const payload: Record<string, any> = {
+    brand_id: deal.brand_id,
+    category_id: deal.category_id || null,
+    title: deal.title,
+    description: deal.description || '',
+    discount_pct: deal.discount_pct ?? 20,
+    original_price: deal.original_price ?? null,
+    discount_price: deal.discount_price ?? null,
+    promo_code: deal.promo_code ?? null,
+    banner_url: deal.banner_url || deal.image_urls?.[0] || null,
+    buy_url: deal.buy_url || deal.website_url || null,
+    website_url: deal.website_url || deal.buy_url || null,
+    start_date: deal.start_date,
+    end_date: deal.end_date,
+    deal_type: deal.deal_type || 'online',
+    city: deal.city || null,
+    image_urls: Array.isArray(deal.image_urls) ? deal.image_urls : [],
+    terms: deal.terms || null,
+    status: deal.status || 'pending',
+    rejection_reason: deal.rejection_reason ?? null,
+    updated_at: deal.updated_at || new Date().toISOString(),
+  };
+
+  if (deal.id && UUID_REGEX.test(deal.id)) {
+    payload.id = deal.id;
+  }
+  return payload;
+}
+
 export async function saveLocalDeal(deal: Partial<Deal>): Promise<Deal> {
   const existing = await getLocalBrandDeals();
   const isExisting = deal.id && existing.some((d) => d.id === deal.id);
@@ -616,8 +648,20 @@ export async function saveLocalDeal(deal: Partial<Deal>): Promise<Deal> {
 
   if (isSupabaseConfigured) {
     try {
-      const { brand, category, is_saved, is_liked, ...tablePayload } = savedDeal as any;
-      await (supabase.from('deals') as any).upsert(tablePayload);
+      const tablePayload = buildSupabaseDealPayload(savedDeal);
+      if (tablePayload.id) {
+        await (supabase.from('deals') as any).upsert(tablePayload);
+      } else {
+        const { data: inserted } = await (supabase.from('deals') as any)
+          .insert(tablePayload)
+          .select('id')
+          .maybeSingle();
+        if (inserted?.id) {
+          savedDeal.id = inserted.id;
+          memoryDealsCache = updated;
+          await AsyncStorage.setItem(LOCAL_DEALS_KEY, JSON.stringify(updated));
+        }
+      }
     } catch (err) {
       console.warn('[DealStore] Supabase saveLocalDeal error:', err);
     }
@@ -810,7 +854,7 @@ export async function duplicateDeal(dealId: string): Promise<Deal | null> {
 
   if (isSupabaseConfigured) {
     try {
-      const { brand, category, is_saved, is_liked, ...tablePayload } = cloned as any;
+      const tablePayload = buildSupabaseDealPayload(cloned);
       await (supabase.from('deals') as any).insert(tablePayload);
     } catch (err) {
       console.warn('[DealStore] Supabase duplicateDeal notice:', err);

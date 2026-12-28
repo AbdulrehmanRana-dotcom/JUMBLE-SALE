@@ -17,10 +17,58 @@ ALTER TABLE public.profiles
   ADD COLUMN IF NOT EXISTS notifications_enabled BOOLEAN NOT NULL DEFAULT true;
 
 ALTER TABLE public.deals
+  ADD COLUMN IF NOT EXISTS original_price NUMERIC(10, 2);
+
+ALTER TABLE public.deals
+  ADD COLUMN IF NOT EXISTS discount_price NUMERIC(10, 2);
+
+ALTER TABLE public.deals
+  ADD COLUMN IF NOT EXISTS buy_url TEXT;
+
+ALTER TABLE public.deals
+  ADD COLUMN IF NOT EXISTS website_url TEXT;
+
+ALTER TABLE public.deals
+  ADD COLUMN IF NOT EXISTS promo_code TEXT;
+
+ALTER TABLE public.deals
+  ADD COLUMN IF NOT EXISTS banner_url TEXT;
+
+ALTER TABLE public.deals
+  ADD COLUMN IF NOT EXISTS is_pinned BOOLEAN NOT NULL DEFAULT false;
+
+ALTER TABLE public.deals
   ADD COLUMN IF NOT EXISTS auto_approved BOOLEAN NOT NULL DEFAULT false;
 
 ALTER TABLE public.deals
   ADD COLUMN IF NOT EXISTS moderation_note TEXT;
+
+-- Permissive RLS policies on deals, brands & follows for live cross-device sync
+ALTER TABLE public.deals ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Public read active deals" ON public.deals;
+CREATE POLICY "Public read active deals" ON public.deals FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Anyone can insert deals" ON public.deals;
+CREATE POLICY "Anyone can insert deals" ON public.deals FOR INSERT WITH CHECK (true);
+DROP POLICY IF EXISTS "Anyone can update deals" ON public.deals;
+CREATE POLICY "Anyone can update deals" ON public.deals FOR UPDATE USING (true);
+DROP POLICY IF EXISTS "Anyone can delete deals" ON public.deals;
+CREATE POLICY "Anyone can delete deals" ON public.deals FOR DELETE USING (true);
+
+ALTER TABLE public.brands ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Public read brands" ON public.brands;
+CREATE POLICY "Public read brands" ON public.brands FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Anyone can insert brands" ON public.brands;
+CREATE POLICY "Anyone can insert brands" ON public.brands FOR INSERT WITH CHECK (true);
+DROP POLICY IF EXISTS "Anyone can update brands" ON public.brands;
+CREATE POLICY "Anyone can update brands" ON public.brands FOR UPDATE USING (true);
+
+ALTER TABLE public.follows ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Public read follows" ON public.follows;
+CREATE POLICY "Public read follows" ON public.follows FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Public insert follows" ON public.follows;
+CREATE POLICY "Public insert follows" ON public.follows FOR INSERT WITH CHECK (true);
+DROP POLICY IF EXISTS "Public delete follows" ON public.follows;
+CREATE POLICY "Public delete follows" ON public.follows FOR DELETE USING (true);
 
 CREATE TABLE IF NOT EXISTS public.deal_embedding_queue (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -427,4 +475,6 @@ EXCEPTION WHEN OTHERS THEN
 END $$;
 
 -- Run one safe pass immediately to expire any overdue deals right now
+GRANT EXECUTE ON FUNCTION public.process_deal_lifecycle() TO anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.check_expiring_saved_deals() TO anon, authenticated, service_role;
 SELECT public.process_deal_lifecycle();

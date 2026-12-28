@@ -47,7 +47,7 @@ export async function processShopperAIQuery(
 
   if (offTopicKeywords.some(rgx => rgx.test(lower)) && !isShoppingWord) {
     return {
-      reply: "Sorry, I can only help with shopping deals, discounts, and verified brand promotions on Jumble Sale! 🛍️ Which brand or category are you looking for today?",
+      reply: "Sorry, I am Bhai and I can only help with shopping deals, discounts, and verified brand promotions on Jumble Sale! 🛍️ Which brand or category are you looking for today?",
       deals: [],
       is_off_topic: true,
       suggested_chips: [
@@ -62,7 +62,7 @@ export async function processShopperAIQuery(
   // 4. Greetings
   if (/\b(?:salam|assalam|aoa|aslamu|hello|hi|hey)\b/i.test(lower) && !isShoppingWord) {
     return {
-      reply: 'Hello! How can I assist you with your shopping today? 🛍️\n\nTell me which brand or category you are exploring — apparel, footwear, smartphones, or food deals? And what budget do you have in mind?\n\nLet me know and I will instantly bring up the best verified discounts for you!',
+      reply: 'Hello! I am Bhai — how can I assist you with your shopping today? 🛍️\n\nTell me which brand or category you are exploring — apparel, footwear, smartphones, or food deals? And what budget do you have in mind?\n\nLet me know and I will instantly bring up the best verified discounts for you!',
       deals: [],
       is_off_topic: false,
       suggested_chips: ['👗 Show Khaadi Deals', '👟 Show Bata Shoes', '🍕 Show Cheezious Pizza', '🎯 Rs. 3,000 Budget Deals'],

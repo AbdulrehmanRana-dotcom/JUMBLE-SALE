@@ -35,7 +35,7 @@ function createWelcomeMessage(id: string = 'welcome'): ChatItem {
     id,
     role: 'assistant',
     content:
-      'Hello! 🛍️ I am your Jumble Personal Shopping Salesman & Savings Advisor!\n\nAsk me anytime to discover the best authentic deals across verified official brands in Pakistan. What are you looking to buy today — apparel, shoes, a smartphone, or dinner? And what is your budget?',
+      'Hello! 🛍️ I am Bhai — your Jumble Sale AI shopping assistant & savings advisor!\n\nAsk me anytime to discover the best authentic deals across verified official brands in Pakistan. What are you looking to buy today — apparel, shoes, a smartphone, or dinner? And what is your budget?',
     created_at: new Date().toISOString(),
   };
 }
@@ -111,9 +111,14 @@ export default function AIAssistantScreen() {
         if (raw) {
           const parsed = JSON.parse(raw);
           if (Array.isArray(parsed) && parsed.length > 0) {
-            cachedMessages = parsed;
+            const normalized = parsed.map((m: ChatItem) =>
+              typeof m.id === 'string' && m.id.startsWith('welcome')
+                ? createWelcomeMessage(m.id)
+                : m
+            );
+            cachedMessages = normalized;
             if (isMounted) {
-              setMessages(parsed);
+              setMessages(normalized);
             }
           }
         }
@@ -315,10 +320,10 @@ export default function AIAssistantScreen() {
             </View>
             <View style={{ flex: 1 }}>
               <Text style={styles.headerTitle} numberOfLines={1}>
-                Jumble AI Personal Salesman
+                Bhai
               </Text>
               <Text style={styles.headerSubtitle} numberOfLines={1}>
-                Savings Advisor • Verified Brand Partners
+                Jumble Sale AI • Verified Brand Partners
               </Text>
             </View>
           </View>
@@ -502,7 +507,7 @@ export default function AIAssistantScreen() {
                   </View>
                   <View style={styles.typingBubble}>
                     <ActivityIndicator size="small" color={colors.primary} />
-                    <Text style={styles.typingText}>Searching active deals in Pakistan...</Text>
+                    <Text style={styles.typingText}>Bhai is searching active deals...</Text>
                   </View>
                 </View>
               ) : null
@@ -514,7 +519,7 @@ export default function AIAssistantScreen() {
         <View style={styles.inputBar}>
           <TextInput
             style={styles.textInput}
-            placeholder="Type in English or Roman Urdu..."
+            placeholder="Ask Bhai in English or Roman Urdu..."
             placeholderTextColor="#94A3B8"
             selectionColor={colors.primary}
             cursorColor={colors.primary}

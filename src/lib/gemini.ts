@@ -588,7 +588,7 @@ export function enforceSalesmanConditions(
       reply:
         res.language === 'roman_urdu'
           ? "Sorry, I can't answer that. Main sirf Jumble Sale aur aapke shopping deals aur bachat ke liye hazir hoon! 🛍️ Batayein aaj Pakistan ke kis brand ya product par discount dekhna hai?"
-          : "Sorry, I can't answer that. I am your Jumble Sale shopping assistant, exclusively here to help you discover verified brand deals and discounts across Pakistan.",
+          : "Sorry, I can't answer that. I am Bhai, your Jumble Sale shopping assistant, exclusively here to help you discover verified brand deals and discounts across Pakistan.",
       deals: [],
       is_off_topic: true,
       language: res.language,
@@ -641,7 +641,7 @@ function runDeterministicBachatSearch(
     const refusal =
       language === 'roman_urdu'
         ? "Sorry, I can't answer that. Main sirf Jumble Sale aur aapke shopping deals aur bachat ke liye hazir hoon! 🛍️ Batayein aaj Pakistan ke kis brand ya product par discount dekhna hai?"
-        : "Sorry, I can't answer that. I am your Jumble Sale shopping assistant, exclusively here to help you discover verified brand deals and discounts across Pakistan.";
+        : "Sorry, I can't answer that. I am Bhai, your Jumble Sale shopping assistant, exclusively here to help you discover verified brand deals and discounts across Pakistan.";
     return {
       reply: refusal,
       deals: [],
@@ -660,8 +660,8 @@ function runDeterministicBachatSearch(
   if (parsed.intent === 'greeting') {
     const isSalam = /\b(?:salam|asalam|assalam|aslamu|assalamu|aoa)\b/i.test(lower);
     const reply = isSalam
-      ? 'Walaikum Assalam Janab! Main aap ki kya madad kar sakta hoon? 🛍️\n\nBatayein aaj Pakistan ke kis brand ya category par shopping ka irada hai — kapray, branded shoes, naya smartphone ya shaam ka khana? Aur budget kitna zehan mein hai?\n\nAap batayein, main foran behtareen verified deals nikaal deta hoon!'
-      : 'Hello Janab! Main aap ki kya madad kar sakta hoon? 🛍️\n\nBatayein aaj kis cheez ki shopping ka irada hai — naye kapray, jootay, budget smartphone ya shaam ka dinner? Aur kitna budget zehan mein hai?\n\nAap batayein, main foran behtareen verified deals dikha deta hoon!';
+      ? 'Walaikum Assalam Janab! Main Bhai hoon — aap ki kya madad kar sakta hoon? 🛍️\n\nBatayein aaj Pakistan ke kis brand ya category par shopping ka irada hai — kapray, branded shoes, naya smartphone ya shaam ka khana? Aur budget kitna zehan mein hai?\n\nAap batayein, main foran behtareen verified deals nikaal deta hoon!'
+      : 'Hello Janab! Main Bhai hoon — aap ki kya madad kar sakta hoon? 🛍️\n\nBatayein aaj kis cheez ki shopping ka irada hai — naye kapray, jootay, budget smartphone ya shaam ka dinner? Aur kitna budget zehan mein hai?\n\nAap batayein, main foran behtareen verified deals dikha deta hoon!';
 
     return {
       reply,
@@ -1398,7 +1398,7 @@ export async function askJumbleBachatAssistant(
     const refusal =
       language === 'roman_urdu'
         ? "Sorry, I can't answer that. Main sirf Jumble Sale aur aapke shopping deals aur bachat ke liye hazir hoon! 🛍️ Batayein aaj Pakistan ke kis brand ya product par discount dekhna hai?"
-        : "Sorry, I can't answer that. I am your Jumble Sale shopping assistant, exclusively here to help you discover verified brand deals and discounts across Pakistan.";
+        : "Sorry, I can't answer that. I am Bhai, your Jumble Sale shopping assistant, exclusively here to help you discover verified brand deals and discounts across Pakistan.";
     return {
       reply: refusal,
       deals: [],
@@ -1435,7 +1435,7 @@ export async function askJumbleBachatAssistant(
   // 6. If Gemini API Key is available, prompt Gemini with Chain-of-Thought
   if (apiKey) {
     try {
-      const systemPrompt = `You are "Jumble Master Salesman & Bachat Advisor", the elite personal shopping salesman for the Jumble Sale platform in Pakistan.
+      const systemPrompt = `You are "Bhai", the elite personal shopping assistant and savings advisor for the Jumble Sale platform in Pakistan.
 
 YOUR MISSION AS A CUSTOMER-CENTRIC SALESMAN:
 You are NOT a software tester, robotic search engine, or developer. You are a respectful, energetic, trustworthy Pakistani personal shopping salesman (like an expert, honest shopkeeper in Liberty / Anarkali / Dolmen Mall who knows every sale in town and treats customers with deep respect).
@@ -1773,7 +1773,7 @@ export function runDeterministicBhaiReply(
         : `It's a great time to launch new promotions for your brand!`;
 
     return {
-      reply: `Hello! I am here to help you grow your business and manage portal operations for **${brandName}** on Jumble Sale!\n\n${statusNote}\n\nHow can I help you today with viral titles, descriptions, pricing, or verification guidance?`,
+      reply: `Hello! I am **Bhai** — here to help you grow your business and manage portal operations for **${brandName}** on Jumble Sale!\n\n${statusNote}\n\nHow can I help you today with viral titles, descriptions, pricing, or verification guidance?`,
       hasPostAction: false,
       actions: [
         { label: '👉 Create New Deal', route: '/(brand)/create-deal' },
@@ -2041,7 +2041,7 @@ export function runDeterministicBhaiReply(
   ];
   if (offTopicKeywords.some((word) => p.includes(word))) {
     return {
-      reply: `I am here exclusively to help grow your brand **${brandName}** on Jumble Sale! 💼\n\nLet's check your active inventory, calculate discount pricing, or craft a viral title for your next promotion.`,
+      reply: `I am **Bhai**, here exclusively to help grow your brand **${brandName}** on Jumble Sale! 💼\n\nLet's check your active inventory, calculate discount pricing, or craft a viral title for your next promotion.`,
       hasPostAction: false,
       actions: [
         { label: '👉 Create New Deal', route: '/(brand)/create-deal' },
@@ -2198,7 +2198,7 @@ export async function searchDealsWithGemini(
   // 1. Try Google Gemini API if key is present
   if (GEMINI_API_KEY) {
     try {
-      const prompt = `You are a shopping assistant in Pakistan.
+      const prompt = `You are Bhai, a shopping assistant in Pakistan.
 Query: "${q}"
 Extract intent as JSON:
 {

@@ -77,7 +77,7 @@ export default function ConsumerLayout() {
       <Tabs.Screen
         name="assistant"
         options={{
-          title: 'Agent',
+          title: 'Bhai',
           tabBarIcon: ({ color, focused }) => (
             <Ionicons
               name={focused ? 'hardware-chip' : 'hardware-chip-outline'}

@@ -107,7 +107,7 @@ export default function BrandLayout() {
           },
         })}
         options={{
-          title: 'Agent',
+          title: 'Bhai',
           tabBarIcon: ({ color, focused }) => (
             <MaterialCommunityIcons
               name={focused ? 'robot' : 'robot-outline'}

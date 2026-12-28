@@ -274,7 +274,7 @@ How can I help boost your sales and promotions today?`,
           </View>
           <View style={{ flex: 1 }}>
             <Text style={styles.headerTitle} numberOfLines={1}>
-              Bhai — Executive Brand Copilot
+              Bhai
             </Text>
             <Text style={styles.headerStatus} numberOfLines={1}>
               Jumble Sale AI • Live Database Connected
@@ -440,7 +440,7 @@ How can I help boost your sales and promotions today?`,
                     styles.typingBubble,
                   ]}>
                   <ActivityIndicator size="small" color="#00FF66" />
-                  <Text style={styles.typingText}>Copilot is assisting...</Text>
+                  <Text style={styles.typingText}>Bhai is assisting...</Text>
                 </View>
               </View>
             ) : null
@@ -470,7 +470,7 @@ How can I help boost your sales and promotions today?`,
           <TextInput
             testID="brand-agent-input"
             style={styles.textInput}
-            placeholder="Type your question or request for Bhai..."
+            placeholder="Ask Bhai about your store or deals..."
             placeholderTextColor="#94A3B8"
             selectionColor="#00FF66"
             cursorColor="#00FF66"

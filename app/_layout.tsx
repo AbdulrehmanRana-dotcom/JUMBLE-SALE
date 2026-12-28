@@ -14,6 +14,7 @@ import { ActivityIndicator, View } from 'react-native';
 import 'react-native-reanimated';
 
 import { InFlightBanner } from '@/components/notifications/InFlightBanner';
+import { runDealLifecycleSweep } from '@/lib/automation';
 import { AppProviders } from '@/providers/AppProviders';
 import { useAuth } from '@/providers/AuthProvider';
 import { colors } from '@/theme';
@@ -177,6 +178,7 @@ export default function RootLayout() {
       }
     }
     onCheckUpdates();
+    runDealLifecycleSweep();
   }, []);
 
   if (!loaded) {

@@ -27,6 +27,11 @@ import { Button } from '@/components/ui/Button';
 import { Header } from '@/components/ui/Header';
 import { Input } from '@/components/ui/Input';
 import { useToast } from '@/components/ui/Toast';
+import {
+  evaluateDealAutoApproval,
+  notifyFollowersDealLive,
+  triggerDealEmbedding,
+} from '@/lib/automation';
 import { DEFAULT_CATEGORIES, getLocalCategories } from '@/lib/categoryStore';
 import { getLocalBrandDeals, saveLocalDeal } from '@/lib/dealStore';
 import { generateBrandPromoCopy } from '@/lib/gemini';
@@ -552,6 +557,29 @@ export default function CreateOrEditDealScreen() {
         ...extraPhotos.map((p) => p.trim()).filter(Boolean),
       ];
 
+      const originalPriceNum = (data as any).original_price
+        ? parseFloat((data as any).original_price)
+        : null;
+      const discountPriceNum =
+        originalPriceNum && discountVal
+          ? Math.round(originalPriceNum * (1 - discountVal / 100))
+          : null;
+
+      // Auto-Approve Evaluation (mirrors Supabase BEFORE INSERT/UPDATE trigger)
+      const approval = evaluateDealAutoApproval(
+        {
+          title: data.title.trim(),
+          description: data.description.trim(),
+          discount_pct: discountVal,
+          start_date: startIso,
+          end_date: endIso,
+          image_urls: finalImageUrls,
+          original_price: originalPriceNum,
+          discount_price: discountPriceNum,
+        },
+        brand
+      );
+
       const dealPayload: any = {
         brand_id: brand.id,
         category_id: data.category_id,
@@ -567,9 +595,9 @@ export default function CreateOrEditDealScreen() {
         image_urls: finalImageUrls,
         buy_url: (data as any).buy_url?.trim() || null,
         website_url: (data as any).buy_url?.trim() || null,
-        original_price: (data as any).original_price ? parseFloat((data as any).original_price) : null,
-        discount_price: (data as any).original_price && discountVal ? Math.round(parseFloat((data as any).original_price) * (1 - discountVal / 100)) : null,
-        status: 'pending', // Submitting ALWAYS sends status to 'pending'
+        original_price: originalPriceNum,
+        discount_price: discountPriceNum,
+        status: approval.status,
         rejection_reason: null,
         updated_at: new Date().toISOString(),
       };
@@ -586,23 +614,31 @@ export default function CreateOrEditDealScreen() {
         }
         await saveLocalDeal({ ...dealPayload, id: currentDealId });
 
-        const isRePending = originalDeal?.status === 'active';
-        toast.show(
-          isRePending
-            ? 'Active deal edited! Sent back for Admin approval.'
-            : 'Promotion submitted for Admin approval! 🚀',
-          'success'
-        );
+        if (approval.approved) {
+          triggerDealEmbedding(currentDealId).catch(() => {});
+          toast.show('Deal updated & Auto-Approved live!', 'success');
+        } else {
+          const isRePending = originalDeal?.status === 'active';
+          toast.show(
+            isRePending
+              ? `Deal updated & sent for review (${approval.reason})`
+              : `Promotion updated! Awaiting Admin approval.`,
+            'success'
+          );
+        }
       } else {
         // Inserting new promotion
         let createdId = `deal-${Date.now()}`;
         try {
           const { data: inserted, error } = await (supabase.from('deals') as any)
             .insert(dealPayload)
-            .select('id')
+            .select('id, status')
             .maybeSingle();
           if (inserted?.id) {
             createdId = inserted.id;
+          }
+          if (inserted?.status) {
+            dealPayload.status = inserted.status;
           }
           if (error) {
             console.warn('[SubmitDeal] Supabase insert warning:', error);
@@ -613,36 +649,62 @@ export default function CreateOrEditDealScreen() {
 
         await saveLocalDeal({ ...dealPayload, id: createdId });
 
-        // Dispatch genuine notifications for Deal submission
-        try {
-          // 1. To Brand
-          await createNotification({
-            role: 'brand',
-            userId: brand.id,
-            brand_id: brand.id,
-            deal_id: createdId,
-            category: 'deal',
-            title: 'Deal Submitted for Review ⏳',
-            body: `Your deal "${dealPayload.title}" has been submitted. It will go live after Admin approval.`,
-            action_url: '/(brand)/posts',
-          });
+        const isNowLive = dealPayload.status === 'active';
 
-          // 2. To Admin
-          await createNotification({
-            role: 'admin',
-            userId: 'admin',
-            deal_id: createdId,
-            category: 'moderation',
-            title: 'New Deal Moderation Queue',
-            body: `${brand.name} submitted "${dealPayload.title}" for marketplace review.`,
-            action_url: 'deals_queue',
-          });
+        // Dispatch genuine notifications + AI indexing
+        try {
+          if (isNowLive) {
+            triggerDealEmbedding(createdId).catch(() => {});
+            notifyFollowersDealLive({
+              dealId: createdId,
+              brandId: brand.id,
+              brandName: brand.name,
+              title: dealPayload.title,
+              discountPct: discountVal,
+            }).catch(() => {});
+
+            await createNotification({
+              role: 'brand',
+              userId: brand.id,
+              brandId: brand.id,
+              dealId: createdId,
+              category: 'deal',
+              title: 'Deal Auto-Approved & Live!',
+              body: `Your deal "${dealPayload.title}" passed quality checks and is now live for shoppers.`,
+              action_url: '/(brand)/posts',
+            });
+          } else {
+            // 1. To Brand
+            await createNotification({
+              role: 'brand',
+              userId: brand.id,
+              brandId: brand.id,
+              dealId: createdId,
+              category: 'deal',
+              title: 'Deal Submitted for Review',
+              body: `Your deal "${dealPayload.title}" is queued for review (${approval.reason}).`,
+              action_url: '/(brand)/posts',
+            });
+
+            // 2. To Admin
+            await createNotification({
+              role: 'admin',
+              userId: 'admin',
+              dealId: createdId,
+              category: 'moderation',
+              title: 'New Deal Moderation Queue',
+              body: `${brand.name} submitted "${dealPayload.title}" (${approval.reason}).`,
+              action_url: 'deals_queue',
+            });
+          }
         } catch (notifErr) {
           console.warn('[SubmitDeal] Notification dispatch notice:', notifErr);
         }
 
         toast.show(
-          'Promotion submitted! Awaiting Admin approval.',
+          isNowLive
+            ? 'Deal Auto-Approved & Live! Followers notified.'
+            : 'Promotion submitted! Awaiting Admin approval.',
           'success'
         );
       }

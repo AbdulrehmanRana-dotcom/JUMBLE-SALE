@@ -156,3 +156,21 @@ ON CONFLICT (id) DO UPDATE SET
   buy_url = EXCLUDED.buy_url,
   website_url = EXCLUDED.website_url,
   status = 'active';
+
+-- 5. CHAT MESSAGES (AI AGENT) LIVE SYNC — Safe, Idempotent
+CREATE TABLE IF NOT EXISTS public.chat_messages (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL,
+  role text NOT NULL CHECK (role IN ('user', 'assistant')),
+  content text NOT NULL,
+  deal_ids uuid[],
+  created_at timestamptz DEFAULT now()
+);
+
+ALTER TABLE public.chat_messages ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Public read chat_messages" ON public.chat_messages;
+CREATE POLICY "Public read chat_messages" ON public.chat_messages FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Public insert chat_messages" ON public.chat_messages;
+CREATE POLICY "Public insert chat_messages" ON public.chat_messages FOR INSERT WITH CHECK (true);
+DROP POLICY IF EXISTS "Public delete chat_messages" ON public.chat_messages;
+CREATE POLICY "Public delete chat_messages" ON public.chat_messages FOR DELETE USING (true);

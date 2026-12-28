@@ -16,6 +16,7 @@ export default function ConsumerLayout() {
         headerShown: false,
         lazy: true,
         freezeOnBlur: false,
+        tabBarHideOnKeyboard: true,
         tabBarActiveTintColor: colors.primary,
         tabBarInactiveTintColor: colors.textMuted,
         tabBarStyle: {

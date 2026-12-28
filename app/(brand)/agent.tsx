@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import React, { useEffect, useRef, useState } from 'react';
@@ -8,14 +9,16 @@ import {
   Platform,
   Pressable,
   ScrollView,
+  StatusBar,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useToast } from '@/components/ui/Toast';
+import { useKeyboardOverlap } from '@/hooks/useKeyboardOverlap';
 import {
   askBhaiBrandCopilot,
   getBrandLiveContext,
@@ -58,13 +61,30 @@ export default function BrandAgentScreen() {
   const router = useRouter();
   const toast = useToast();
   const { user, brand: authBrand, profile } = useAuth();
+  const insets = useSafeAreaInsets();
+  const topInset = Math.max(
+    insets.top,
+    Platform.OS === 'android' ? (StatusBar.currentHeight || 28) + 4 : 0
+  );
+  const { containerRef, keyboardPadding, onContainerLayout } = useKeyboardOverlap(4);
   const flatListRef = useRef<FlatList>(null);
 
   const brandDisplayName = authBrand?.name || profile?.display_name || 'My Brand';
+  const brandChatCacheKey = `@jumble_sale_brand_chat_${authBrand?.id || user?.id || 'default'}`;
 
   const [inputMessage, setInputMessage] = useState('');
   const [isTyping, setIsTyping] = useState(false);
   const [liveContext, setLiveContext] = useState<BrandLiveContext | null>(null);
+
+  // Auto-scroll when Android keyboard opens
+  useEffect(() => {
+    if (keyboardPadding > 0) {
+      const t = setTimeout(() => {
+        flatListRef.current?.scrollToEnd({ animated: true });
+      }, 80);
+      return () => clearTimeout(t);
+    }
+  }, [keyboardPadding]);
 
   // Load Real-time Database Context on Mount
   useEffect(() => {
@@ -117,6 +137,31 @@ How can I help boost your sales and promotions today?`,
     },
   ]);
 
+  // Load cached brand chat history on mount
+  useEffect(() => {
+    let mounted = true;
+    (async () => {
+      try {
+        const raw = await AsyncStorage.getItem(brandChatCacheKey);
+        if (raw && mounted) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            setMessages(parsed);
+          }
+        }
+      } catch {}
+    })();
+    return () => {
+      mounted = false;
+    };
+  }, [brandChatCacheKey]);
+
+  const persistBrandMessages = async (list: ChatMessage[]) => {
+    try {
+      await AsyncStorage.setItem(brandChatCacheKey, JSON.stringify(list.slice(-40)));
+    } catch {}
+  };
+
   // Safe clipboard copy
   const copyToClipboard = async (text: string) => {
     try {
@@ -142,7 +187,9 @@ How can I help boost your sales and promotions today?`,
       timestamp: timeStr,
     };
 
-    setMessages((prev) => [...prev, userMsg]);
+    const withUser = [...messages, userMsg];
+    setMessages(withUser);
+    persistBrandMessages(withUser);
     setInputMessage('');
     setIsTyping(true);
 
@@ -169,15 +216,17 @@ How can I help boost your sales and promotions today?`,
         suggested_prompts: aiResult.suggested_prompts,
       };
 
-      setMessages((prev) => [...prev, aiMsg]);
+      const withReply = [...withUser, aiMsg];
+      setMessages(withReply);
+      persistBrandMessages(withReply);
     } catch (err) {
       console.error('[Brand Agent] handleSend error:', err);
       const fallback = runDeterministicBhaiReply(
         text,
         liveContext || brandDisplayName
       );
-      setMessages((prev) => [
-        ...prev,
+      const withFallback: ChatMessage[] = [
+        ...withUser,
         {
           id: getNextId('assistant-fallback'),
           sender: 'assistant',
@@ -187,7 +236,9 @@ How can I help boost your sales and promotions today?`,
           actions: fallback.actions,
           suggested_prompts: fallback.suggested_prompts,
         },
-      ]);
+      ];
+      setMessages(withFallback);
+      persistBrandMessages(withFallback);
     } finally {
       setIsTyping(false);
     }
@@ -203,7 +254,17 @@ How can I help boost your sales and promotions today?`,
   }, [messages, isTyping]);
 
   return (
-    <SafeAreaView style={styles.container} edges={['top']}>
+    <View
+      ref={containerRef}
+      onLayout={onContainerLayout}
+      style={[
+        styles.container,
+        {
+          paddingTop: topInset,
+          paddingBottom: Platform.OS === 'android' ? keyboardPadding : 0,
+        },
+      ]}>
+      <StatusBar barStyle="light-content" backgroundColor="#0D1018" translucent />
       {/* ─── CHAT HEADER ─── */}
       <View style={styles.chatHeader}>
         <View style={styles.headerLeft}>
@@ -211,16 +272,20 @@ How can I help boost your sales and promotions today?`,
             <Ionicons name="sparkles" size={18} color="#00FF66" />
             <View style={styles.onlineDot} />
           </View>
-          <View>
-            <Text style={styles.headerTitle}>Bhai — Executive Brand Copilot</Text>
-            <Text style={styles.headerStatus}>Jumble Sale AI • Live Database Connected</Text>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.headerTitle} numberOfLines={1}>
+              Bhai — Executive Brand Copilot
+            </Text>
+            <Text style={styles.headerStatus} numberOfLines={1}>
+              Jumble Sale AI • Live Database Connected
+            </Text>
           </View>
         </View>
 
         <Pressable
           style={styles.clearChatBtn}
           onPress={() => {
-            setMessages([
+            const resetMsg: ChatMessage[] = [
               {
                 id: getNextId('welcome-reset'),
                 sender: 'assistant',
@@ -231,7 +296,9 @@ How can I help boost your sales and promotions today?`,
                   { label: '📊 View Active Posts', route: '/(brand)/posts' },
                 ],
               },
-            ]);
+            ];
+            setMessages(resetMsg);
+            persistBrandMessages(resetMsg);
             toast.show('Chat refreshed! 🔄', 'info');
           }}
           hitSlop={8}>
@@ -288,8 +355,11 @@ How can I help boost your sales and promotions today?`,
           ref={flatListRef}
           data={messages}
           keyExtractor={(item) => item.id}
+          style={{ flex: 1 }}
           contentContainerStyle={styles.messagesList}
           showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="interactive"
           renderItem={({ item }) => {
             const isUser = item.sender === 'user';
             return (
@@ -382,6 +452,7 @@ How can I help boost your sales and promotions today?`,
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
             contentContainerStyle={styles.quickPromptsScroll}>
             {QUICK_PROMPTS.map((promptText, idx) => (
               <Pressable
@@ -400,10 +471,18 @@ How can I help boost your sales and promotions today?`,
             testID="brand-agent-input"
             style={styles.textInput}
             placeholder="Type your question or request for Bhai..."
-            placeholderTextColor="#64748B"
+            placeholderTextColor="#94A3B8"
+            selectionColor="#00FF66"
+            cursorColor="#00FF66"
             value={inputMessage}
             onChangeText={setInputMessage}
+            onFocus={() => {
+              setTimeout(() => {
+                flatListRef.current?.scrollToEnd({ animated: true });
+              }, 180);
+            }}
             returnKeyType="send"
+            blurOnSubmit={false}
             onSubmitEditing={() => handleSend()}
             maxLength={600}
           />
@@ -421,7 +500,7 @@ How can I help boost your sales and promotions today?`,
           </Pressable>
         </View>
       </KeyboardAvoidingView>
-    </SafeAreaView>
+    </View>
   );
 }
 
@@ -685,17 +764,18 @@ const styles = StyleSheet.create({
   },
   textInput: {
     flex: 1,
-    minHeight: 40,
+    minHeight: 44,
     maxHeight: 100,
     backgroundColor: '#141721',
-    borderRadius: 20,
+    borderRadius: 22,
     paddingHorizontal: 16,
     paddingTop: Platform.OS === 'ios' ? 10 : 8,
     paddingBottom: Platform.OS === 'ios' ? 10 : 8,
     color: '#FFFFFF',
-    fontSize: 13,
+    fontSize: 14,
     borderWidth: 1,
-    borderColor: '#202432',
+    borderColor: '#2E364D',
+    textAlignVertical: 'center',
   },
   sendBtn: {
     width: 40,

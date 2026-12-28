@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
@@ -10,19 +11,34 @@ import {
   Pressable,
   ScrollView,
   Share,
+  StatusBar,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useToast } from '@/components/ui/Toast';
+import { useKeyboardOverlap } from '@/hooks/useKeyboardOverlap';
 import { askJumbleBachatAssistant } from '@/lib/gemini';
-import { supabase } from '@/lib/supabase';
+import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import { useAuth } from '@/providers/AuthProvider';
 import type { Deal } from '@/types/database.types';
 import { colors, radii, spacing, typography } from '@/theme';
+
+const CHAT_CACHE_PREFIX = '@jumble_sale_ai_chat_';
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function createWelcomeMessage(id: string = 'welcome'): ChatItem {
+  return {
+    id,
+    role: 'assistant',
+    content:
+      'Hello! 🛍️ I am your Jumble Personal Shopping Salesman & Savings Advisor!\n\nAsk me anytime to discover the best authentic deals across verified official brands in Pakistan. What are you looking to buy today — apparel, shoes, a smartphone, or dinner? And what is your budget?',
+    created_at: new Date().toISOString(),
+  };
+}
 
 interface ChatItem {
   id: string;
@@ -52,29 +68,62 @@ export default function AIAssistantScreen() {
   const router = useRouter();
   const toast = useToast();
   const { user } = useAuth();
+  const insets = useSafeAreaInsets();
+  const topInset = Math.max(
+    insets.top,
+    Platform.OS === 'android' ? (StatusBar.currentHeight || 28) + 4 : 0
+  );
+  const { containerRef, keyboardPadding, onContainerLayout } = useKeyboardOverlap(4);
   const flatListRef = useRef<FlatList>(null);
 
   const [inputMessage, setInputMessage] = useState('');
-  const [messages, setMessages] = useState<ChatItem[]>([]);
+  const [messages, setMessages] = useState<ChatItem[]>([createWelcomeMessage('welcome-init')]);
   const [loading, setLoading] = useState(false);
-  const [loadingHistory, setLoadingHistory] = useState(true);
+  const [loadingHistory, setLoadingHistory] = useState(false);
   const [contextualChips, setContextualChips] = useState<string[]>(SUGGESTED_QUESTIONS);
 
-  // 1. Load initial chat history from database if user is logged in
+  const cacheKey = `${CHAT_CACHE_PREFIX}${user?.id || 'guest'}`;
+
+  const persistMessages = async (list: ChatItem[]) => {
+    try {
+      await AsyncStorage.setItem(cacheKey, JSON.stringify(list.slice(-40)));
+    } catch {}
+  };
+
+  // Auto-scroll when Android keyboard opens
   useEffect(() => {
+    if (keyboardPadding > 0) {
+      const t = setTimeout(() => {
+        flatListRef.current?.scrollToEnd({ animated: true });
+      }, 80);
+      return () => clearTimeout(t);
+    }
+  }, [keyboardPadding]);
+
+  // 1. Load initial chat history (instant local cache + live Supabase sync)
+  useEffect(() => {
+    let isMounted = true;
+
     async function loadChatHistory() {
-      if (!user) {
-        // Welcome message for guests
-        setMessages([
-          {
-            id: 'welcome-guest',
-            role: 'assistant',
-            content:
-              'Hello! 🛍️ I am your Jumble Personal Shopping Salesman & Savings Advisor!\n\nAsk me anytime to discover the best authentic deals across verified official brands in Pakistan. What are you looking to buy today — apparel, shoes, a smartphone, or dinner? And what is your budget?',
-            created_at: new Date().toISOString(),
-          },
-        ]);
-        setLoadingHistory(false);
+      let cachedMessages: ChatItem[] = [];
+      try {
+        const raw = await AsyncStorage.getItem(cacheKey);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            cachedMessages = parsed;
+            if (isMounted) {
+              setMessages(parsed);
+            }
+          }
+        }
+      } catch {}
+
+      if (!user?.id || !UUID_REGEX.test(user.id) || !isSupabaseConfigured) {
+        if (isMounted && cachedMessages.length === 0) {
+          setMessages([createWelcomeMessage('welcome-guest')]);
+        }
+        if (isMounted) setLoadingHistory(false);
         return;
       }
 
@@ -89,12 +138,11 @@ export default function AIAssistantScreen() {
         if (error) throw error;
 
         if (data && data.length > 0) {
-          // If messages have deal_ids, load deal cards
           const dealIdsToFetch = Array.from(
             new Set(data.flatMap((m: any) => m.deal_ids || []))
           ).filter(Boolean);
 
-          let dealsMap = new Map<string, any>();
+          const dealsMap = new Map<string, any>();
           if (dealIdsToFetch.length > 0) {
             const { data: dealsData } = await supabase
               .from('deals')
@@ -114,27 +162,29 @@ export default function AIAssistantScreen() {
             created_at: m.created_at,
           }));
 
-          setMessages(formatted);
-        } else {
-          setMessages([
-            {
-              id: 'welcome',
-              role: 'assistant',
-              content:
-                'Hello! 🛍️ I am your Jumble Personal Shopping Salesman & Savings Advisor!\n\nAsk me anytime to discover the best authentic deals across verified official brands in Pakistan. What are you looking to buy today — apparel, shoes, a smartphone, or dinner? And what is your budget?',
-              created_at: new Date().toISOString(),
-            },
-          ]);
+          if (isMounted) {
+            setMessages(formatted);
+            persistMessages(formatted);
+          }
+        } else if (isMounted && cachedMessages.length === 0) {
+          setMessages([createWelcomeMessage('welcome')]);
         }
       } catch (err: any) {
-        console.warn('Could not load chat history:', err.message);
+        console.warn('Could not load chat history:', err?.message);
+        if (isMounted && cachedMessages.length === 0) {
+          setMessages([createWelcomeMessage('welcome-fallback')]);
+        }
       } finally {
-        setLoadingHistory(false);
+        if (isMounted) setLoadingHistory(false);
       }
     }
 
     loadChatHistory();
-  }, [user]);
+
+    return () => {
+      isMounted = false;
+    };
+  }, [user?.id, cacheKey]);
 
   // 2. Send Message Handler
   const handleSend = async (textToSend?: string) => {
@@ -150,8 +200,13 @@ export default function AIAssistantScreen() {
       created_at: new Date().toISOString(),
     };
 
-    setMessages((prev) => [...prev, userMsg]);
+    const withUser = [...messages, userMsg];
+    setMessages(withUser);
+    persistMessages(withUser);
     setLoading(true);
+    setTimeout(() => {
+      flatListRef.current?.scrollToEnd({ animated: true });
+    }, 60);
 
     try {
       const historySnapshot = messages.slice(-10).map((m) => ({
@@ -171,14 +226,16 @@ export default function AIAssistantScreen() {
         created_at: new Date().toISOString(),
       };
 
-      setMessages((prev) => [...prev, assistantMsg]);
+      const withReply = [...withUser, assistantMsg];
+      setMessages(withReply);
+      persistMessages(withReply);
 
       if (aiResult.suggested_chips && aiResult.suggested_chips.length > 0) {
         setContextualChips(aiResult.suggested_chips);
       }
 
-      // Record in Supabase chat_messages table if authenticated
-      if (user?.id) {
+      // Record in Supabase chat_messages table if authenticated UUID
+      if (isSupabaseConfigured && user?.id && UUID_REGEX.test(user.id)) {
         try {
           await (supabase.from('chat_messages') as any).insert([
             {
@@ -191,11 +248,13 @@ export default function AIAssistantScreen() {
               user_id: user.id,
               role: 'assistant',
               content: aiResult.reply,
-              deal_ids: aiResult.deals.map((d: any) => d.id),
+              deal_ids: (aiResult.deals || []).map((d: any) => d.id),
               created_at: assistantMsg.created_at,
             },
           ]);
-        } catch {}
+        } catch (insertErr: any) {
+          console.warn('[AIAssistant] Supabase chat sync notice:', insertErr?.message);
+        }
       }
     } catch (err: any) {
       toast.show(err.message || 'Chat error', 'error');
@@ -234,7 +293,17 @@ export default function AIAssistantScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top']}>
+    <View
+      ref={containerRef}
+      onLayout={onContainerLayout}
+      style={[
+        styles.safeArea,
+        {
+          paddingTop: topInset,
+          paddingBottom: Platform.OS === 'android' ? keyboardPadding : 0,
+        },
+      ]}>
+      <StatusBar barStyle="light-content" backgroundColor={colors.surface} translucent />
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={styles.container}>
@@ -244,10 +313,12 @@ export default function AIAssistantScreen() {
             <View style={styles.aiAvatar}>
               <Ionicons name="sparkles" size={18} color={colors.textInverse} />
             </View>
-            <View>
-              <Text style={styles.headerTitle}>Jumble AI Personal Salesman</Text>
-              <Text style={styles.headerSubtitle}>
-                Savings Advisor • Verified Brand Partners • Exclusive Discounts
+            <View style={{ flex: 1 }}>
+              <Text style={styles.headerTitle} numberOfLines={1}>
+                Jumble AI Personal Salesman
+              </Text>
+              <Text style={styles.headerSubtitle} numberOfLines={1}>
+                Savings Advisor • Verified Brand Partners
               </Text>
             </View>
           </View>
@@ -258,6 +329,7 @@ export default function AIAssistantScreen() {
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
             contentContainerStyle={styles.chipsScroll}>
             {contextualChips.map((chip, idx) => (
               <Pressable
@@ -281,8 +353,23 @@ export default function AIAssistantScreen() {
             ref={flatListRef}
             data={messages}
             keyExtractor={(item) => item.id}
+            style={{ flex: 1 }}
             contentContainerStyle={styles.messageList}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="interactive"
             onContentSizeChange={() => flatListRef.current?.scrollToEnd({ animated: true })}
+            ListEmptyComponent={
+              <View style={[styles.messageRow, styles.messageRowAI]}>
+                <View style={styles.messageAvatar}>
+                  <Ionicons name="sparkles" size={14} color={colors.primary} />
+                </View>
+                <View style={[styles.bubble, styles.bubbleAI]}>
+                  <Text style={[styles.bubbleText, styles.bubbleTextAI]}>
+                    {createWelcomeMessage().content}
+                  </Text>
+                </View>
+              </View>
+            }
             renderItem={({ item }) => {
               const isUser = item.role === 'user';
               return (
@@ -428,11 +515,19 @@ export default function AIAssistantScreen() {
           <TextInput
             style={styles.textInput}
             placeholder="Type in English or Roman Urdu..."
-            placeholderTextColor={colors.textMuted}
+            placeholderTextColor="#94A3B8"
+            selectionColor={colors.primary}
+            cursorColor={colors.primary}
             value={inputMessage}
             onChangeText={setInputMessage}
+            onFocus={() => {
+              setTimeout(() => {
+                flatListRef.current?.scrollToEnd({ animated: true });
+              }, 180);
+            }}
             onSubmitEditing={() => handleSend()}
             returnKeyType="send"
+            blurOnSubmit={false}
             multiline={false}
           />
           <Pressable
@@ -443,7 +538,7 @@ export default function AIAssistantScreen() {
           </Pressable>
         </View>
       </KeyboardAvoidingView>
-    </SafeAreaView>
+    </View>
   );
 }
 
@@ -465,6 +560,7 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.border,
   },
   headerLeft: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing[3],
@@ -755,15 +851,17 @@ const styles = StyleSheet.create({
   },
   textInput: {
     flex: 1,
-    backgroundColor: colors.background,
+    minHeight: 44,
+    backgroundColor: '#090A0E',
     borderRadius: radii.full,
     paddingHorizontal: spacing[4],
-    paddingVertical: Platform.OS === 'ios' ? 10 : spacing[2],
+    paddingVertical: Platform.OS === 'ios' ? 10 : 8,
     fontFamily: typography.caption.fontFamily,
     fontSize: 14,
-    color: colors.textPrimary,
+    color: '#FFFFFF',
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: '#2E364D',
+    textAlignVertical: 'center',
   },
   sendBtn: {
     width: 42,

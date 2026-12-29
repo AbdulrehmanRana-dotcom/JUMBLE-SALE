@@ -23,11 +23,14 @@ export type DealCardProps = {
   isSponsored?: boolean;
   liked?: boolean;
   saved?: boolean;
+  isFollowed?: boolean;
+  feedReason?: string | null;
   likesCount?: number;
   commentsCount?: number;
   onPress?: () => void;
   onToggleLike?: () => void;
   onToggleSave?: () => void;
+  onToggleFollow?: () => void;
   onShare?: () => void;
   onCommentPress?: () => void;
   style?: ViewStyle;
@@ -45,11 +48,14 @@ export function DealCard({
   isSponsored = false,
   liked = false,
   saved = false,
+  isFollowed = false,
+  feedReason,
   likesCount,
   commentsCount,
   onPress,
   onToggleLike,
   onToggleSave,
+  onToggleFollow,
   onShare,
   onCommentPress,
   style,
@@ -122,18 +128,43 @@ export function DealCard({
 
       {/* Card Body */}
       <View style={styles.body}>
-        {/* Brand Avatar & Name Row */}
+        {/* Brand Avatar, Name & Instagram-Style Follow Button */}
         <View style={styles.brandRow}>
-          <View style={styles.brandAvatar}>
-            {brandLogo ? (
-              <Image source={{ uri: brandLogo }} style={styles.brandAvatarImg} contentFit="cover" />
-            ) : (
-              <Ionicons name="business" size={12} color={colors.textSecondary} />
-            )}
+          <View style={styles.brandRowLeft}>
+            <View style={styles.brandAvatar}>
+              {brandLogo ? (
+                <Image source={{ uri: brandLogo }} style={styles.brandAvatarImg} contentFit="cover" />
+              ) : (
+                <Ionicons name="business" size={12} color={colors.textSecondary} />
+              )}
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.brandName} numberOfLines={1}>
+                {brandName}
+              </Text>
+              {feedReason ? (
+                <Text style={styles.feedReasonText} numberOfLines={1}>
+                  {feedReason}
+                </Text>
+              ) : null}
+            </View>
           </View>
-          <Text style={styles.brandName} numberOfLines={1}>
-            {brandName}
-          </Text>
+
+          {onToggleFollow ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={isFollowed ? `Following ${brandName}` : `Follow ${brandName}`}
+              hitSlop={6}
+              onPress={(e) => {
+                e.stopPropagation();
+                onToggleFollow();
+              }}
+              style={[styles.followPillBtn, isFollowed && styles.followPillBtnActive]}>
+              <Text style={[styles.followPillText, isFollowed && styles.followPillTextActive]}>
+                {isFollowed ? 'Following' : 'Follow'}
+              </Text>
+            </Pressable>
+          ) : null}
         </View>
 
         {/* Deal Title */}
@@ -367,7 +398,40 @@ const styles = StyleSheet.create({
   brandRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
     gap: 8,
+  },
+  brandRowLeft: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  feedReasonText: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: '#00FF66',
+    opacity: 0.85,
+  },
+  followPillBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: '#00FF66',
+    backgroundColor: 'rgba(0, 255, 102, 0.12)',
+  },
+  followPillBtnActive: {
+    borderColor: '#2E364D',
+    backgroundColor: '#1E2230',
+  },
+  followPillText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#00FF66',
+  },
+  followPillTextActive: {
+    color: '#CBD5E1',
   },
   brandAvatar: {
     width: 22,

@@ -36,7 +36,7 @@ import {
   connectInteractionsSSE,
 } from '@/lib/serverApi';
 import { getLocalBrands } from '@/lib/brandStore';
-import { getLocalBrandDeals } from '@/lib/dealStore';
+import { getLocalBrandDeals, isDealActive } from '@/lib/dealStore';
 import { interactionLogger } from '@/lib/interactionLogger';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import { onBrandHomeTabReset } from '@/lib/tabEvents';
@@ -163,7 +163,7 @@ export default function BrandDashboardScreen() {
       const localBrands = await getLocalBrands();
 
       const activeLocal: Deal[] = localDeals
-        .filter((d) => d.status === 'active')
+        .filter(isDealActive)
         .map((d) => {
           const brandMatch = localBrands.find((b) => b.id === d.brand_id);
           return {
@@ -192,7 +192,7 @@ export default function BrandDashboardScreen() {
           return activeLocal;
         }
 
-        const serverDeals = (data as Deal[]) ?? [];
+        const serverDeals = ((data as Deal[]) ?? []).filter(isDealActive);
         const merged = [...activeLocal];
         for (const sd of serverDeals) {
           if (!merged.some((m) => m.id === sd.id)) {

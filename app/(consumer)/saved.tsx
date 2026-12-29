@@ -100,9 +100,12 @@ export default function SavedDealsScreen() {
   const handleUnfollowBrand = async (brandId: string, name: string) => {
     if (!user?.id) return;
     try {
-      await toggleFollowBrand(brandId, user.id);
+      await toggleFollowBrand(brandId, user.id, name);
       toast.show(`Unfollowed ${name}`, 'info');
       refetchBrands();
+      queryClient.invalidateQueries({ queryKey: ['user-followed-brand-ids'] });
+      queryClient.invalidateQueries({ queryKey: ['profile-followed-brands'] });
+      queryClient.invalidateQueries({ queryKey: ['deals-feed'] });
     } catch (err: any) {
       toast.show(err.message, 'error');
     }

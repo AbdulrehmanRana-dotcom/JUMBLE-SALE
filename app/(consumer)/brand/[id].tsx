@@ -223,8 +223,11 @@ export default function BrandProfileScreen() {
     }
 
     try {
-      await toggleFollowBrand(brand.id, user.id);
+      await toggleFollowBrand(brand.id, user.id, brand.name);
       queryClient.invalidateQueries({ queryKey: ['followed-brands-list'] });
+      queryClient.invalidateQueries({ queryKey: ['user-followed-brand-ids'] });
+      queryClient.invalidateQueries({ queryKey: ['deals-feed'] });
+      queryClient.invalidateQueries({ queryKey: ['profile-followed-brands'] });
       queryClient.invalidateQueries({ queryKey: ['profile-brands-count'] });
       queryClient.invalidateQueries({ queryKey: ['brand-profile', id] });
     } catch (err: any) {

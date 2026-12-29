@@ -30,12 +30,15 @@ import { ShareDealModal, type ShareDealData } from '@/components/ui/ShareDealMod
 import { useToast } from '@/components/ui/Toast';
 import {
   getLikedDealIds,
+  getRecentlyViewedDeals,
   getSavedDealIds,
   recordDealShare,
   recordDealView,
   toggleDealLike,
   toggleDealSave,
 } from '@/lib/activityStore';
+import { getFollowedBrandIds, toggleFollowBrand } from '@/lib/followStore';
+import { rankInstagramStyleFeed, type RankedFeedDeal } from '@/lib/homeFeed';
 import {
   callServerGetBatchInteractions,
   connectInteractionsSSE,
@@ -47,10 +50,11 @@ import { interactionLogger } from '@/lib/interactionLogger';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import { onHomeTabReset } from '@/lib/tabEvents';
 import { useAuth } from '@/providers/AuthProvider';
-import type { Category, Deal, RecommendationDeal } from '@/types/database.types';
+import type { Category, Deal } from '@/types/database.types';
 import { colors, radii, spacing, typography } from '@/theme';
 
 const PAGE_SIZE = 10;
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const DEFAULT_FILTERS: FilterState = {
   city: null,
@@ -100,6 +104,13 @@ export default function ConsumerHomeScreen() {
       return getSavedDealIds(user?.id || 'guest');
     },
     staleTime: 10 * 1000,
+  });
+
+  // Real user followed brands query (powers Instagram-style feed priority)
+  const { data: followedBrandIds = [], refetch: refetchFollowedIds } = useQuery<string[]>({
+    queryKey: ['user-followed-brand-ids', user?.id || 'guest'],
+    queryFn: () => getFollowedBrandIds(user?.id || 'guest'),
+    staleTime: 0,
   });
 
   // Dynamic Interaction State for real-time Facebook-style live updates
@@ -236,48 +247,11 @@ export default function ConsumerHomeScreen() {
     return featuredDeals.filter((d) => isDealInCategory(d, selectedCategory));
   }, [featuredDeals, selectedCategory, categories]);
 
-  // Fetch AI Recommendations via get_recommendations RPC
-  const { data: recommendations = [], isLoading: isLoadingRecs } = useQuery<
-    RecommendationDeal[]
-  >({
-    queryKey: ['recommendations', user?.id],
-    queryFn: async () => {
-      const { data, error } = await (supabase as any).rpc(
-        'get_recommendations',
-        {
-          p_limit: 8,
-          p_user_id: user?.id || null,
-        }
-      );
+  // Infinite Scroll Instagram-Style Home Feed:
+  // Tier 1: Followed brands' latest active deals first (created_at DESC)
+  // Tier 2: Unfollowed discovery ranked by freshness decay + engagement + interest + diversity
+  const followedKey = useMemo(() => [...followedBrandIds].sort().join(','), [followedBrandIds]);
 
-      if (error) {
-        console.warn('[Home recommendations] RPC error:', error.message);
-        const localDeals = await getLocalBrandDeals();
-        const localBrands = await getLocalBrands();
-        const activeLocal = localDeals.filter(isDealActive).slice(0, 6);
-        return activeLocal.map((d) => {
-          const brandMatch =
-            (d as any).brand && (d as any).brand.name !== 'Featured Brand'
-              ? (d as any).brand
-              : localBrands.find((b) => b.id === d.brand_id) || KHAADI_BRAND;
-          return {
-            ...d,
-            brand: brandMatch,
-            brand_name: brandMatch?.name || 'Khaadi',
-            brand_logo: brandMatch?.logo_url || null,
-            category_name: brandMatch?.category || 'Fashion & Apparel',
-            recommendation_score: 0.85,
-            recommendation_reason: 'Trending deal in Pakistan',
-          };
-        });
-      }
-
-      return data ?? [];
-    },
-    staleTime: 2 * 60 * 1000,
-  });
-
-  // Infinite Scroll Deals Query using deals table + local deals fallback
   const {
     data,
     fetchNextPage,
@@ -286,11 +260,90 @@ export default function ConsumerHomeScreen() {
     isLoading,
     isRefetching,
     refetch,
-  } = useInfiniteQuery({
-    queryKey: ['deals-feed', selectedCategory, searchQuery, filters],
+  } = useInfiniteQuery<RankedFeedDeal[]>({
+    queryKey: ['deals-feed', user?.id || 'guest', followedKey, selectedCategory, searchQuery, filters],
     queryFn: async ({ pageParam = 0 }) => {
-      const localDeals = await getLocalBrandDeals();
-      const localBrands = await getLocalBrands();
+      const offset = typeof pageParam === 'number' ? pageParam : 0;
+
+      // 1. Live Supabase Instagram-style Feed RPC (authoritative cross-device ranking)
+      if (isSupabaseConfigured) {
+        try {
+          const validUserId = user?.id && UUID_REGEX.test(user.id) ? user.id : null;
+          const validFollowedIds = followedBrandIds.filter((bid) => UUID_REGEX.test(bid));
+          const validCategoryId =
+            selectedCategory && UUID_REGEX.test(selectedCategory) ? selectedCategory : null;
+
+          const { data: rpcRows, error: rpcErr } = await (supabase as any).rpc('get_home_feed', {
+            p_user_id: validUserId,
+            p_followed_brand_ids: validFollowedIds,
+            p_category_id: validCategoryId,
+            p_city: filters.city || null,
+            p_deal_type: filters.dealType || 'all',
+            p_min_discount: filters.minDiscount || 0,
+            p_search: searchQuery.trim() || null,
+            p_sort_by: filters.sortBy || 'newest',
+            p_limit: PAGE_SIZE,
+            p_offset: offset,
+          });
+
+          if (!rpcErr && Array.isArray(rpcRows) && rpcRows.length > 0) {
+            return rpcRows.map((row: any) => ({
+              id: row.id,
+              brand_id: row.brand_id,
+              brand_name: row.brand_name || 'Brand',
+              brand: {
+                id: row.brand_id,
+                name: row.brand_name || 'Brand',
+                logo_url: row.brand_logo || null,
+                category: row.brand_category || row.category_name || 'Retail',
+              },
+              category_id: row.category_id || null,
+              category: row.category_id
+                ? { id: row.category_id, name: row.category_name || 'Retail', icon: null }
+                : undefined,
+              title: row.title,
+              description: row.description || '',
+              discount_pct: Number(row.discount_pct || 0),
+              original_price: row.original_price != null ? Number(row.original_price) : null,
+              discount_price: row.discount_price != null ? Number(row.discount_price) : null,
+              promo_code: row.promo_code || null,
+              banner_url: row.banner_url || row.image_urls?.[0] || null,
+              buy_url: row.buy_url || row.website_url || null,
+              website_url: row.website_url || row.buy_url || null,
+              deal_type: row.deal_type || 'online',
+              city: row.city || null,
+              image_urls: Array.isArray(row.image_urls) ? row.image_urls : [],
+              terms: row.terms || null,
+              status: row.status || 'active',
+              rejection_reason: null,
+              embedding: null,
+              start_date: row.start_date,
+              end_date: row.end_date,
+              created_at: row.created_at,
+              updated_at: row.updated_at,
+              is_pinned: Boolean(row.is_pinned),
+              is_followed: Boolean(row.is_followed),
+              likes_count: Number(row.likes_count || 0),
+              comments_count: Number(row.comments_count || 0),
+              feed_score: typeof row.feed_score === 'number' ? row.feed_score : 0,
+              feed_reason: row.feed_reason || null,
+            })) as RankedFeedDeal[];
+          }
+          if (!rpcErr && offset > 0) {
+            return [];
+          }
+        } catch {
+          // Fall through cleanly to local ranked feed
+        }
+      }
+
+      // 2. Local Ranked Fallback (exact same Instagram-style algorithm)
+      const [localDeals, localBrands, recentlyViewed] = await Promise.all([
+        getLocalBrandDeals(),
+        getLocalBrands(),
+        getRecentlyViewedDeals().catch(() => []),
+      ]);
+
       const activeLocal = localDeals.filter(isDealActive).map((d) => {
         const brandMatch =
           (d as any).brand && (d as any).brand.name !== 'Featured Brand'
@@ -303,7 +356,6 @@ export default function ConsumerHomeScreen() {
         };
       });
 
-      // Filter local deals according to user preferences (City, Deal Type, Discount, Search, Sort)
       let filteredLocal = [...activeLocal];
 
       if (selectedCategory) {
@@ -337,81 +389,21 @@ export default function ConsumerHomeScreen() {
         );
       }
 
-      if (filters.sortBy === 'discount_desc') {
-        filteredLocal.sort((a, b) => (b.discount_pct || 0) - (a.discount_pct || 0));
-      } else if (filters.sortBy === 'ending_soon') {
-        filteredLocal.sort((a, b) => {
-          const tA = a.end_date ? new Date(a.end_date).getTime() : 9999999999999;
-          const tB = b.end_date ? new Date(b.end_date).getTime() : 9999999999999;
-          return tA - tB;
-        });
-      } else {
-        filteredLocal.sort((a, b) => {
-          const tA = a.created_at ? new Date(a.created_at).getTime() : 0;
-          const tB = b.created_at ? new Date(b.created_at).getTime() : 0;
-          return tB - tA;
-        });
-      }
+      const ranked = rankInstagramStyleFeed(filteredLocal, {
+        followedBrandIds,
+        viewedDealIds: recentlyViewed.map((v) => v.id),
+        interactionCounts: batchInteractions || undefined,
+        sortBy: filters.sortBy,
+      });
 
-      if (!isSupabaseConfigured) {
-        return filteredLocal as Deal[];
-      }
-
-      try {
-        let query = supabase
-          .from('deals')
-          .select('*, brand:brands(*), category:categories(*)')
-          .eq('status', 'active');
-
-        if (selectedCategory) {
-          query = query.eq('category_id', selectedCategory);
-        }
-
-        if (filters.city) {
-          query = query.in('city', [filters.city, 'All Pakistan']);
-        }
-
-        if (filters.dealType !== 'all') {
-          query = query.eq('deal_type', filters.dealType);
-        }
-
-        if (filters.minDiscount > 0) {
-          query = query.gte('discount_pct', filters.minDiscount);
-        }
-
-        if (searchQuery.trim()) {
-          query = query.ilike('title', `%${searchQuery.trim()}%`);
-        }
-
-        if (filters.sortBy === 'discount_desc') {
-          query = query.order('discount_pct', { ascending: false });
-        } else if (filters.sortBy === 'ending_soon') {
-          query = query.order('end_date', { ascending: true });
-        } else {
-          query = query.order('created_at', { ascending: false });
-        }
-
-        query = query.range(pageParam, pageParam + PAGE_SIZE - 1);
-
-        const { data: resultData, error } = await query;
-        if (!error && resultData && resultData.length > 0) {
-          const liveDeals = (resultData as Deal[]).filter(isDealActive);
-          return liveDeals;
-        }
-        if (pageParam === 0 && (!resultData || resultData.length === 0)) {
-          return filteredLocal as Deal[];
-        }
-        return [];
-      } catch {
-        return filteredLocal as Deal[];
-      }
+      return ranked.slice(offset, offset + PAGE_SIZE);
     },
     getNextPageParam: (lastPage, allPages) => {
       if (!lastPage || lastPage.length < PAGE_SIZE) return undefined;
       return allPages.length * PAGE_SIZE;
     },
     initialPageParam: 0,
-    staleTime: 2 * 60 * 1000,
+    staleTime: 60 * 1000,
   });
 
   const deals = data?.pages.flatMap((page) => page) ?? [];
@@ -454,6 +446,27 @@ export default function ConsumerHomeScreen() {
       queryClient.invalidateQueries({ queryKey: ['deals-batch-interactions'] });
     } catch {
       toast.show('Could not update like', 'error');
+    }
+  };
+
+  const handleFollowToggle = async (brandId: string, brandName: string) => {
+    try {
+      const effectiveUserId = user?.id || 'guest';
+      const userName = user?.email ? user.email.split('@')[0] : 'Shopper';
+      const res = await toggleFollowBrand(brandId, effectiveUserId, brandName, userName);
+      if (res.isFollowed) {
+        toast.show(`Following ${brandName}! Latest deals will show first.`, 'success');
+      } else {
+        toast.show(`Unfollowed ${brandName}`, 'info');
+      }
+      await refetchFollowedIds();
+      queryClient.invalidateQueries({ queryKey: ['user-followed-brand-ids'] });
+      queryClient.invalidateQueries({ queryKey: ['followed-brands-list'] });
+      queryClient.invalidateQueries({ queryKey: ['profile-followed-brands'] });
+      queryClient.invalidateQueries({ queryKey: ['profile-brands-count'] });
+      queryClient.invalidateQueries({ queryKey: ['deals-feed'] });
+    } catch {
+      toast.show('Could not update follow status', 'error');
     }
   };
 
@@ -595,138 +608,31 @@ export default function ConsumerHomeScreen() {
               ))}
             </ScrollView>
 
-            {/* Featured Carousel Section */}
-            {categoryFeaturedDeals.length > 0 && !searchQuery && (
-              <View style={styles.section}>
-                <Text style={styles.sectionTitle}>
-                  {selectedCategoryName
-                    ? `🔥 Featured in ${selectedCategoryName}`
-                    : '🔥 Featured Sales in Pakistan'}
-                </Text>
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.featuredRow}>
-                  {categoryFeaturedDeals.map((item) => (
-                    <View key={item.id} style={styles.featuredCardWrap}>
-                      <DealCard
-                        title={item.title}
-                        brandName={item.brand_name || item.brand?.name || 'Khaadi'}
-                        brandLogo={item.brand?.logo_url || item.brand_logo}
-                        discountLabel={`${item.discount_pct}% OFF`}
-                        isSponsored={Boolean(item.is_pinned)}
-                        price={(item as any).price || (item as any).discount_price || null}
-                        originalPrice={(item as any).original_price || null}
-                        imageUri={item.image_urls?.[0]}
-                        expiresLabel={formatExpiryLabel(item.end_date)}
-                        liked={likedDealIds.includes(item.id)}
-                        saved={savedDealIds.includes(item.id)}
-                        likesCount={getDealLikes(item)}
-                        commentsCount={getDealComments(item)}
-                        onPress={() => handleCardPress(item)}
-                        onToggleLike={() => handleLikeToggle(item)}
-                        onToggleSave={() => handleSaveToggle(item)}
-                        onShare={() => handleShare(item)}
-                        onCommentPress={() => setCommentsModalDeal(item)}
-                      />
-                    </View>
-                  ))}
-                </ScrollView>
-              </View>
-            )}
-
-            {/* Live AI Recommendation Section (Shown on All Promotions feed) */}
-            {!selectedCategory && !searchQuery && (
-              <View style={styles.section}>
-                <View style={styles.aiSectionHeader}>
-                  <View style={styles.aiTitleRow}>
-                    <View style={styles.sparkleIconWrap}>
-                      <Ionicons name="sparkles" size={16} color={colors.primary} />
-                    </View>
-                    <View>
-                      <Text style={styles.sectionTitle}>✨ Recommended for You</Text>
-                      <Text style={styles.aiSectionSubtitle}>
-                        AI-matched from your shopping activity & preferences
-                      </Text>
-                    </View>
-                  </View>
-
-                  <Pressable
-                    style={styles.personalizeBtn}
-                    onPress={() => router.push('/(consumer)/onboarding' as any)}>
-                    <Ionicons name="options-outline" size={13} color={colors.primary} />
-                    <Text style={styles.personalizeBtnText}>Preferences</Text>
-                  </Pressable>
+            {/* Instagram-Style Feed Header */}
+            <View style={styles.aiSectionHeader}>
+              <View style={styles.aiTitleRow}>
+                <View style={styles.sparkleIconWrap}>
+                  <Ionicons name="sparkles" size={16} color={colors.primary} />
                 </View>
-
-                {isLoadingRecs ? (
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={styles.featuredRow}>
-                    {[1, 2, 3].map((i) => (
-                      <View key={i} style={styles.recsCardWrap}>
-                        <DealCardSkeleton />
-                      </View>
-                    ))}
-                  </ScrollView>
-                ) : recommendations.length > 0 ? (
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={styles.featuredRow}>
-                    {recommendations.map((item) => (
-                      <View key={item.id} style={styles.recsCardWrap}>
-                        {/* AI Match Reason Badge */}
-                        <View style={styles.aiReasonChip}>
-                          <Ionicons name="sparkles-sharp" size={11} color={colors.primary} />
-                          <Text style={styles.aiReasonChipText} numberOfLines={1}>
-                            {item.recommendation_reason || 'AI Match'}
-                          </Text>
-                        </View>
-
-                        <DealCard
-                          title={item.title}
-                          brandName={item.brand_name || 'Khaadi'}
-                          brandLogo={item.brand_logo}
-                          discountLabel={`${item.discount_pct}% OFF`}
-                          price={(item as any).price || (item as any).discount_price || null}
-                          originalPrice={(item as any).original_price || null}
-                          imageUri={item.image_urls?.[0]}
-                          expiresLabel={formatExpiryLabel(item.end_date)}
-                          liked={likedDealIds.includes(item.id)}
-                          saved={savedDealIds.includes(item.id)}
-                          likesCount={getDealLikes(item)}
-                          commentsCount={getDealComments(item)}
-                          onPress={() => handleCardPress(item)}
-                          onToggleLike={() => handleLikeToggle(item as any)}
-                          onToggleSave={() => handleSaveToggle(item as any)}
-                          onShare={() => handleShare(item as any)}
-                          onCommentPress={() => setCommentsModalDeal(item)}
-                        />
-                      </View>
-                    ))}
-                  </ScrollView>
-                ) : (
-                  <View style={styles.aiEmptyStateCard}>
-                    <Ionicons name="sparkles" size={24} color={colors.primary} />
-                    <Text style={styles.aiEmptyStateTitle}>Unlock Personalized Recommendations</Text>
-                    <Text style={styles.aiEmptyStateText}>
-                      Select your favorite categories to let our hybrid AI recommend the best active offers.
-                    </Text>
-                    <Pressable
-                      style={styles.setPrefBtn}
-                      onPress={() => router.push('/(consumer)/onboarding' as any)}>
-                      <Text style={styles.setPrefBtnText}>Pick Favorite Categories</Text>
-                    </Pressable>
-                  </View>
-                )}
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.sectionTitle}>
+                    {selectedCategoryName ? `${selectedCategoryName} Feed` : 'For You'}
+                  </Text>
+                  <Text style={styles.aiSectionSubtitle} numberOfLines={1}>
+                    {followedBrandIds.length > 0
+                      ? 'Followed brands first • Then trending discovery'
+                      : 'Latest & trending verified sales in Pakistan'}
+                  </Text>
+                </View>
               </View>
-            )}
 
-            <Text style={[styles.sectionTitle, { marginTop: spacing[2] }]}>
-              {selectedCategoryName ? `${selectedCategoryName} Deals` : 'All Active Promotions'}
-            </Text>
+              <Pressable
+                style={styles.personalizeBtn}
+                onPress={() => router.push('/(consumer)/onboarding' as any)}>
+                <Ionicons name="options-outline" size={13} color={colors.primary} />
+                <Text style={styles.personalizeBtnText}>Preferences</Text>
+              </Pressable>
+            </View>
           </View>
         }
         ListEmptyComponent={
@@ -767,25 +673,33 @@ export default function ConsumerHomeScreen() {
         }
         renderItem={({ item }) => {
           interactionLogger.logInteraction(item.id, 'view', user?.id);
+          const itemBrandName = item.brand?.name || item.brand_name || 'Khaadi';
+          const isBrandFollowed = Boolean(
+            (item as RankedFeedDeal).is_followed || followedBrandIds.includes(item.brand_id)
+          );
 
           return (
             <View style={styles.dealItemContainer}>
               <DealCard
                 title={item.title}
-                brandName={item.brand?.name || item.brand_name || 'Khaadi'}
+                brandName={itemBrandName}
                 brandLogo={item.brand?.logo_url}
                 discountLabel={`${item.discount_pct}% OFF`}
+                isSponsored={Boolean(item.is_pinned)}
                 price={(item as any).price || (item as any).discount_price || null}
                 originalPrice={(item as any).original_price || null}
                 imageUri={item.image_urls?.[0]}
                 expiresLabel={formatExpiryLabel(item.end_date)}
                 liked={likedDealIds.includes(item.id)}
                 saved={savedDealIds.includes(item.id)}
+                isFollowed={isBrandFollowed}
+                feedReason={(item as RankedFeedDeal).feed_reason}
                 likesCount={getDealLikes(item)}
                 commentsCount={getDealComments(item)}
                 onPress={() => handleCardPress(item)}
                 onToggleLike={() => handleLikeToggle(item)}
                 onToggleSave={() => handleSaveToggle(item)}
+                onToggleFollow={() => handleFollowToggle(item.brand_id, itemBrandName)}
                 onShare={() => handleShare(item)}
                 onCommentPress={() => setCommentsModalDeal(item)}
               />

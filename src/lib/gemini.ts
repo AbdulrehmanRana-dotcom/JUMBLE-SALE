@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { getLocalBrandDeals } from '@/lib/dealStore';
+import { getLocalBrandDeals, isDealActive } from '@/lib/dealStore';
 import { getLocalBrands, KHAADI_BRAND } from '@/lib/brandStore';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import { callServerShopperAI, callServerBrandAI } from '@/lib/serverApi';
@@ -105,7 +105,7 @@ export async function getLiveDatabaseDealsForAI(): Promise<Deal[]> {
 
       const res: any = await Promise.race([queryPromise, timeoutPromise]);
       if (res?.data && Array.isArray(res.data) && res.data.length > 0) {
-        return (res.data as Deal[]).map((d) => {
+        return (res.data as Deal[]).filter(isDealActive).map((d) => {
           const catName =
             (d as any).category?.name ||
             UUID_TO_CATEGORY_MAP[d.category_id || ''] ||
@@ -127,7 +127,7 @@ export async function getLiveDatabaseDealsForAI(): Promise<Deal[]> {
     const localDeals = await getLocalBrandDeals();
     const localBrands = await getLocalBrands();
     return localDeals
-      .filter((d) => d.status === 'active')
+      .filter(isDealActive)
       .map((d) => {
         const brandMatch =
           (d as any).brand ||

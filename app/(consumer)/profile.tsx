@@ -852,9 +852,12 @@ export default function ConsumerProfileScreen() {
                     e.stopPropagation();
                     if (!user?.id) return;
                     try {
-                      await toggleFollowBrand(item.id, user.id);
+                      await toggleFollowBrand(item.id, user.id, item.name);
                       toast.show(`Unfollowed ${item.name}`, 'info');
                       refetchFollowedBrands();
+                      queryClient.invalidateQueries({ queryKey: ['user-followed-brand-ids'] });
+                      queryClient.invalidateQueries({ queryKey: ['followed-brands-list'] });
+                      queryClient.invalidateQueries({ queryKey: ['deals-feed'] });
                     } catch (err: any) {
                       toast.show(err.message || 'Action failed', 'error');
                     }

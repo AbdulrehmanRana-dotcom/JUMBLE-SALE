@@ -286,7 +286,10 @@ export default function ConsumerHomeScreen() {
             p_offset: offset,
           });
 
-          if (!rpcErr && Array.isArray(rpcRows) && rpcRows.length > 0) {
+          if (!rpcErr && Array.isArray(rpcRows)) {
+            if (rpcRows.length === 0) {
+              return [];
+            }
             return rpcRows.map((row: any) => ({
               id: row.id,
               brand_id: row.brand_id,

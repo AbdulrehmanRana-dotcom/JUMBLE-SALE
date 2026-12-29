@@ -54,40 +54,32 @@ export default function BrandProfileScreen() {
     queryFn: async () => {
       if (!id) throw new Error('Missing brand ID');
 
-      const localBrands = await getLocalBrands();
-      const localMatch =
-        localBrands.find((b) => b.id === id) ||
-        localBrands.find((b) => (b.name || '').toLowerCase() === (id || '').toLowerCase()) ||
-        (id === KHAADI_BRAND.id || id?.toLowerCase().includes('khaadi') ? KHAADI_BRAND : null) ||
-        (id === OUTFITTERS_BRAND.id || id?.toLowerCase().includes('outfit') ? OUTFITTERS_BRAND : null) ||
-        (id === GUL_AHMED_BRAND.id || id?.toLowerCase().includes('ahmed') ? GUL_AHMED_BRAND : null) ||
-        localBrands[0] ||
-        KHAADI_BRAND;
-
-      let brandData: any = localMatch;
+      let brandData: any = null;
 
       if (isSupabaseConfigured) {
         try {
-          const timeoutPromise = new Promise((_, reject) =>
-            setTimeout(() => reject(new Error('timeout')), 800)
-          );
-          const queryPromise = supabase
+          const { data, error } = await supabase
             .from('brands')
             .select('*')
             .eq('id', id)
             .maybeSingle();
 
-          const res: any = await Promise.race([queryPromise, timeoutPromise]);
-          if (res?.data) {
-            brandData = res.data;
+          if (!error && data) {
+            brandData = data;
           }
         } catch (err) {
           console.warn('[BrandProfile] Supabase query notice:', err);
         }
+      } else {
+        const localBrands = await getLocalBrands();
+        brandData =
+          localBrands.find((b) => b.id === id) ||
+          localBrands.find((b) => (b.name || '').toLowerCase() === (id || '').toLowerCase()) ||
+          null;
       }
 
       if (!brandData) {
-        brandData = KHAADI_BRAND;
+        return null;
       }
 
       if (user?.id) {
@@ -112,37 +104,30 @@ export default function BrandProfileScreen() {
     }
   }, [brand]);
 
-  // Fetch Active Deals for this Brand (Fast local-first with 800ms race timeout)
+  // Fetch Active Deals for this Brand (Strictly from live database when configured)
   const { data: brandDeals = [], isLoading: loadingDeals } = useQuery<Deal[]>({
     queryKey: ['brand-active-deals', id],
     queryFn: async () => {
       if (!id) return [];
-      const localDeals = await getLocalBrandDeals(id);
-      const activeLocal = localDeals.filter(isDealActive);
 
-      if (!isSupabaseConfigured) {
-        return activeLocal;
+      if (isSupabaseConfigured) {
+        try {
+          const { data, error } = await supabase
+            .from('deals')
+            .select('*')
+            .eq('brand_id', id)
+            .eq('status', 'active')
+            .order('created_at', { ascending: false });
+
+          if (!error && Array.isArray(data)) {
+            return (data as Deal[]).filter(isDealActive);
+          }
+        } catch {}
+        return [];
       }
 
-      try {
-        const timeoutPromise = new Promise((_, reject) =>
-          setTimeout(() => reject(new Error('timeout')), 800)
-        );
-        const queryPromise = supabase
-          .from('deals')
-          .select('*')
-          .eq('brand_id', id)
-          .eq('status', 'active')
-          .order('created_at', { ascending: false });
-
-        const res: any = await Promise.race([queryPromise, timeoutPromise]);
-        if (res?.data && Array.isArray(res.data) && res.data.length > 0) {
-          const liveDeals = (res.data as Deal[]).filter(isDealActive);
-          return liveDeals;
-        }
-      } catch {}
-
-      return activeLocal;
+      const localDeals = await getLocalBrandDeals(id);
+      return localDeals.filter(isDealActive);
     },
     enabled: Boolean(id),
     staleTime: 2 * 60 * 1000,

@@ -159,50 +159,33 @@ export default function BrandDashboardScreen() {
   } = useQuery<Deal[]>({
     queryKey: ['brand-home-all-deals'],
     queryFn: async () => {
+      if (isSupabaseConfigured) {
+        try {
+          const { data, error } = await supabase
+            .from('deals')
+            .select('*, category:categories(*), brand:brands(*)')
+            .eq('status', 'active')
+            .order('created_at', { ascending: false });
+
+          if (!error && Array.isArray(data)) {
+            return (data as Deal[]).filter(isDealActive);
+          }
+        } catch {}
+        return [];
+      }
+
       const localDeals = await getLocalBrandDeals();
       const localBrands = await getLocalBrands();
 
-      const activeLocal: Deal[] = localDeals
+      return localDeals
         .filter(isDealActive)
         .map((d) => {
           const brandMatch = localBrands.find((b) => b.id === d.brand_id);
           return {
             ...d,
-            brand: (d as any).brand || brandMatch || localBrands[0] || {
-              id: d.brand_id,
-              name: 'Khaadi',
-              category: 'Fashion & Apparel',
-              logo_url: 'https://images.unsplash.com/photo-1544441893-675973e31985',
-            },
+            brand: (d as any).brand || brandMatch || null,
           } as Deal;
         });
-
-      if (!isSupabaseConfigured) {
-        return activeLocal;
-      }
-
-      try {
-        const { data, error } = await supabase
-          .from('deals')
-          .select('*, category:categories(*), brand:brands(*)')
-          .eq('status', 'active')
-          .order('created_at', { ascending: false });
-
-        if (error || !data || data.length === 0) {
-          return activeLocal;
-        }
-
-        const serverDeals = ((data as Deal[]) ?? []).filter(isDealActive);
-        const merged = [...activeLocal];
-        for (const sd of serverDeals) {
-          if (!merged.some((m) => m.id === sd.id)) {
-            merged.push(sd);
-          }
-        }
-        return merged;
-      } catch {
-        return activeLocal;
-      }
     },
   });
 

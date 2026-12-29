@@ -446,31 +446,45 @@ export async function getLocalBrandDeals(brandId?: string): Promise<Deal[]> {
       return brandId ? memoryDealsCache.filter((d) => d.brand_id === brandId) : memoryDealsCache;
     }
 
-    let deals: Deal[] = [];
     const deletedRaw = await AsyncStorage.getItem(DELETED_DEALS_KEY);
     const deletedIds: Set<string> = new Set(deletedRaw ? JSON.parse(deletedRaw) : []);
 
+    // When live Supabase is configured, strictly show only real registered DB deals (no dummy seeds)
+    if (isSupabaseConfigured) {
+      try {
+        let query = supabase
+          .from('deals')
+          .select('*, brand:brands(*), category:categories(*)')
+          .order('created_at', { ascending: false });
+        if (brandId) {
+          query = query.eq('brand_id', brandId);
+        }
+        const { data, error } = await query;
+        if (!error && Array.isArray(data)) {
+          const liveDeals = (data as Deal[])
+            .filter((d) => d && d.id && !deletedIds.has(d.id))
+            .map((d) => ({
+              ...d,
+              brand_name: (d as any).brand?.name || (d as any).brand_name || 'Brand',
+            }));
+          if (!brandId) {
+            memoryDealsCache = liveDeals;
+            lastDealsCacheTime = Date.now();
+          }
+          return liveDeals;
+        }
+      } catch (dbErr) {
+        console.warn('[DealStore] Supabase deals fetch notice:', dbErr);
+      }
+      return [];
+    }
+
+    let deals: Deal[] = [];
     const raw = await AsyncStorage.getItem(LOCAL_DEALS_KEY);
-    if (!raw) {
-      deals = DEFAULT_SEED_DEALS.filter((s) => !deletedIds.has(s.id));
-      AsyncStorage.setItem(LOCAL_DEALS_KEY, JSON.stringify(deals)).catch(() => {});
-    } else {
+    if (raw) {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        const existingIds = new Set(parsed.map((d: Deal) => d.id));
-        const existingTitles = new Set(
-          parsed.map((d: Deal) => (d.title || '').trim().toLowerCase())
-        );
-        const missingSeeds = DEFAULT_SEED_DEALS.filter(
-          (s) =>
-            !deletedIds.has(s.id) &&
-            !existingIds.has(s.id) &&
-            !existingTitles.has((s.title || '').trim().toLowerCase())
-        );
-        // Exclude any deals previously recorded as deleted
-        deals = [...parsed.filter((d: Deal) => !deletedIds.has(d.id)), ...missingSeeds];
-      } else {
-        deals = DEFAULT_SEED_DEALS.filter((s) => !deletedIds.has(s.id));
+      if (Array.isArray(parsed)) {
+        deals = parsed.filter((d: Deal) => !deletedIds.has(d.id));
       }
     }
 

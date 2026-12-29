@@ -237,24 +237,39 @@ export async function getLocalBrands(): Promise<Brand[]> {
       brands = Array.isArray(parsed) ? parsed : [];
     }
 
-    // Preserve all valid brands, excluding deleted
+    // When live Supabase is configured, strictly return only registered DB brands (no dummy seeds)
+    if (isSupabaseConfigured) {
+      try {
+        const { data, error } = await supabase
+          .from('brands')
+          .select('*')
+          .order('created_at', { ascending: false });
+
+        if (!error && Array.isArray(data)) {
+          const liveBrands = (data as Brand[]).filter(
+            (b) => b && b.id && !deletedIds.includes(b.id)
+          );
+          memoryBrandsCache = liveBrands;
+          lastBrandsCacheTime = Date.now();
+          return liveBrands;
+        }
+      } catch (dbErr) {
+        console.warn('[BrandStore] Supabase brands fetch notice:', dbErr);
+      }
+      return [];
+    }
+
+    // Preserve all valid local brands, excluding deleted (offline-only fallback)
     let realBrands = brands.filter(
       (b) => b && b.id && typeof b.id === 'string' && b.id.trim().length > 0 && !deletedIds.includes(b.id)
     );
-
-    // Ensure core official partner brands (Khaadi, Outfitters, Gul Ahmed) are present unless explicitly deleted
-    for (const seedBrand of [KHAADI_BRAND, OUTFITTERS_BRAND, GUL_AHMED_BRAND]) {
-      if (!deletedIds.includes(seedBrand.id) && !realBrands.some((b) => b.id === seedBrand.id)) {
-        realBrands.push(seedBrand);
-      }
-    }
 
     memoryBrandsCache = realBrands;
     lastBrandsCacheTime = Date.now();
     return realBrands;
   } catch (err) {
     console.error('[BrandStore] Error loading local brands:', err);
-    return [KHAADI_BRAND, OUTFITTERS_BRAND, GUL_AHMED_BRAND];
+    return [];
   }
 }
 

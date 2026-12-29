@@ -104,7 +104,7 @@ export async function getLiveDatabaseDealsForAI(): Promise<Deal[]> {
         .limit(30);
 
       const res: any = await Promise.race([queryPromise, timeoutPromise]);
-      if (res?.data && Array.isArray(res.data) && res.data.length > 0) {
+      if (!res?.error && res?.data && Array.isArray(res.data)) {
         return (res.data as Deal[]).filter(isDealActive).map((d) => {
           const catName =
             (d as any).category?.name ||
@@ -117,6 +117,7 @@ export async function getLiveDatabaseDealsForAI(): Promise<Deal[]> {
           };
         });
       }
+      return [];
     }
   } catch (err) {
     console.warn('[Gemini] Supabase live deals fetch note:', err);

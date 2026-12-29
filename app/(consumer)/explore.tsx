@@ -64,43 +64,34 @@ export default function ConsumerExploreScreen() {
   } = useQuery<Deal[]>({
     queryKey: ['consumer-explore-deals'],
     queryFn: async () => {
+      if (isSupabaseConfigured) {
+        try {
+          const { data, error } = await supabase
+            .from('deals')
+            .select('*, brand:brands(*), category:categories(*)')
+            .eq('status', 'active')
+            .order('created_at', { ascending: false });
+
+          if (!error && Array.isArray(data)) {
+            return (data as Deal[]).filter(isDealActive);
+          }
+        } catch (err) {
+          console.warn('[ExploreScreen] Supabase query notice:', err);
+        }
+        return [];
+      }
+
       const localDeals = await getLocalBrandDeals();
       const localBrands = await getLocalBrands();
-      const activeLocal = localDeals.filter(isDealActive).map((d) => {
+      return localDeals.filter(isDealActive).map((d) => {
         const brandMatch =
-          (d as any).brand && (d as any).brand.name !== 'Featured Brand'
-            ? (d as any).brand
-            : localBrands.find((b) => b.id === d.brand_id) || KHAADI_BRAND;
+          (d as any).brand || localBrands.find((b) => b.id === d.brand_id) || null;
         return {
           ...d,
           brand: brandMatch,
-          brand_name: brandMatch.name,
+          brand_name: brandMatch?.name || (d as any).brand_name || 'Brand',
         };
-      });
-
-      if (!isSupabaseConfigured) {
-        return activeLocal as Deal[];
-      }
-
-      try {
-        const timeoutPromise = new Promise((_, reject) =>
-          setTimeout(() => reject(new Error('timeout')), 800)
-        );
-        const queryPromise = supabase
-          .from('deals')
-          .select('*, brand:brands(*), category:categories(*)')
-          .eq('status', 'active')
-          .order('created_at', { ascending: false });
-
-        const res: any = await Promise.race([queryPromise, timeoutPromise]);
-        if (res?.data && res.data.length > 0) {
-          const liveDeals = (res.data as Deal[]).filter(isDealActive);
-          return liveDeals;
-        }
-      } catch (err) {
-        console.warn('[ExploreScreen] Supabase query notice:', err);
-      }
-      return activeLocal as Deal[];
+      }) as Deal[];
     },
     staleTime: 2 * 60 * 1000,
   });

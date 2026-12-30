@@ -70,6 +70,8 @@ export interface Deal {
 
   // Joined & Extended fields
   is_pinned?: boolean;
+  auto_approved?: boolean;
+  moderation_note?: string | null;
   brand?: (Brand & Partial<Profile>) | any;
   brand_name?: string;
   category?: Category;

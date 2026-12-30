@@ -29,9 +29,11 @@ import { Input } from '@/components/ui/Input';
 import { useToast } from '@/components/ui/Toast';
 import {
   evaluateDealAutoApproval,
+  fetchBrandModerationContext,
   notifyFollowersDealLive,
   triggerDealEmbedding,
 } from '@/lib/automation';
+import { getModerationSettings } from '@/lib/moderationSettings';
 import { DEFAULT_CATEGORIES, getLocalCategories } from '@/lib/categoryStore';
 import { getLocalBrandDeals, saveLocalDeal } from '@/lib/dealStore';
 import { generateBrandPromoCopy } from '@/lib/gemini';
@@ -565,7 +567,15 @@ export default function CreateOrEditDealScreen() {
           ? Math.round(originalPriceNum * (1 - discountVal / 100))
           : null;
 
-      // Auto-Approve Evaluation (mirrors Supabase BEFORE INSERT/UPDATE trigger)
+      // Fetch live Admin Automation Rules + brand history for duplicate/daily-limit checks
+      const modSettings = await getModerationSettings();
+      const modContext = await fetchBrandModerationContext(
+        brand.id,
+        modSettings.duplicate_window_days,
+        currentDealId || null
+      );
+
+      // Auto-Approve / Auto-Reject Evaluation (mirrors Supabase BEFORE INSERT/UPDATE trigger)
       const approval = evaluateDealAutoApproval(
         {
           title: data.title.trim(),
@@ -574,10 +584,16 @@ export default function CreateOrEditDealScreen() {
           start_date: startIso,
           end_date: endIso,
           image_urls: finalImageUrls,
+          deal_type: data.deal_type,
+          city: data.deal_type === 'in_store' ? data.city?.trim() || null : null,
+          buy_url: (data as any).buy_url?.trim() || null,
+          website_url: (data as any).buy_url?.trim() || null,
           original_price: originalPriceNum,
           discount_price: discountPriceNum,
         },
-        brand
+        brand,
+        modSettings,
+        modContext
       );
 
       const dealPayload: any = {
@@ -598,7 +614,8 @@ export default function CreateOrEditDealScreen() {
         original_price: originalPriceNum,
         discount_price: discountPriceNum,
         status: approval.status,
-        rejection_reason: null,
+        rejection_reason: approval.autoRejected ? approval.rejectionReason || approval.reason : null,
+        moderation_note: approval.reason,
         updated_at: new Date().toISOString(),
       };
 
@@ -614,7 +631,19 @@ export default function CreateOrEditDealScreen() {
         }
         await saveLocalDeal({ ...dealPayload, id: currentDealId });
 
-        if (approval.approved) {
+        if (dealPayload.status === 'rejected') {
+          await createNotification({
+            role: 'brand',
+            userId: brand.id,
+            brandId: brand.id,
+            dealId: currentDealId,
+            category: 'deal',
+            title: 'Deal Auto-Rejected',
+            body: dealPayload.rejection_reason || approval.reason,
+            action_url: '/(brand)/posts',
+          }).catch(() => {});
+          toast.show(dealPayload.rejection_reason || approval.reason, 'error');
+        } else if (approval.approved) {
           triggerDealEmbedding(currentDealId).catch(() => {});
           toast.show('Deal updated & Auto-Approved live!', 'success');
         } else {
@@ -632,13 +661,19 @@ export default function CreateOrEditDealScreen() {
         try {
           const { data: inserted, error } = await (supabase.from('deals') as any)
             .insert(dealPayload)
-            .select('id, status')
+            .select('id, status, rejection_reason, moderation_note')
             .maybeSingle();
           if (inserted?.id) {
             createdId = inserted.id;
           }
           if (inserted?.status) {
             dealPayload.status = inserted.status;
+          }
+          if (inserted?.rejection_reason) {
+            dealPayload.rejection_reason = inserted.rejection_reason;
+          }
+          if (inserted?.moderation_note) {
+            dealPayload.moderation_note = inserted.moderation_note;
           }
           if (error) {
             console.warn('[SubmitDeal] Supabase insert warning:', error);
@@ -650,10 +685,22 @@ export default function CreateOrEditDealScreen() {
         await saveLocalDeal({ ...dealPayload, id: createdId });
 
         const isNowLive = dealPayload.status === 'active';
+        const isAutoRejected = dealPayload.status === 'rejected';
 
         // Dispatch genuine notifications + AI indexing
         try {
-          if (isNowLive) {
+          if (isAutoRejected) {
+            await createNotification({
+              role: 'brand',
+              userId: brand.id,
+              brandId: brand.id,
+              dealId: createdId,
+              category: 'deal',
+              title: 'Deal Auto-Rejected',
+              body: `Your deal "${dealPayload.title}" was auto-rejected. ${dealPayload.rejection_reason || approval.reason}`,
+              action_url: '/(brand)/posts',
+            });
+          } else if (isNowLive) {
             triggerDealEmbedding(createdId).catch(() => {});
             notifyFollowersDealLive({
               dealId: createdId,
@@ -682,7 +729,7 @@ export default function CreateOrEditDealScreen() {
               dealId: createdId,
               category: 'deal',
               title: 'Deal Submitted for Review',
-              body: `Your deal "${dealPayload.title}" is queued for review (${approval.reason}).`,
+              body: `Your deal "${dealPayload.title}" is queued for review (${dealPayload.moderation_note || approval.reason}).`,
               action_url: '/(brand)/posts',
             });
 
@@ -693,7 +740,7 @@ export default function CreateOrEditDealScreen() {
               dealId: createdId,
               category: 'moderation',
               title: 'New Deal Moderation Queue',
-              body: `${brand.name} submitted "${dealPayload.title}" (${approval.reason}).`,
+              body: `${brand.name} submitted "${dealPayload.title}" (${dealPayload.moderation_note || approval.reason}).`,
               action_url: 'deals_queue',
             });
           }
@@ -701,12 +748,19 @@ export default function CreateOrEditDealScreen() {
           console.warn('[SubmitDeal] Notification dispatch notice:', notifErr);
         }
 
-        toast.show(
-          isNowLive
-            ? 'Deal Auto-Approved & Live! Followers notified.'
-            : 'Promotion submitted! Awaiting Admin approval.',
-          'success'
-        );
+        if (isAutoRejected) {
+          toast.show(
+            dealPayload.rejection_reason || 'Deal auto-rejected due to policy violation.',
+            'error'
+          );
+        } else {
+          toast.show(
+            isNowLive
+              ? 'Deal Auto-Approved & Live! Followers notified.'
+              : 'Promotion submitted! Awaiting Admin approval.',
+            'success'
+          );
+        }
       }
 
       queryClient.invalidateQueries({ queryKey: ['brand-deals'] });

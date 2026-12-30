@@ -590,6 +590,7 @@ function buildSupabaseDealPayload(deal: Deal): Record<string, any> {
     terms: deal.terms || null,
     status: deal.status || 'pending',
     rejection_reason: deal.rejection_reason ?? null,
+    moderation_note: deal.moderation_note ?? null,
     updated_at: deal.updated_at || new Date().toISOString(),
   };
 

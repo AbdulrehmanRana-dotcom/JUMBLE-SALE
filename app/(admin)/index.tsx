@@ -73,6 +73,7 @@ import { BrandDetailDrawer } from '@/components/admin/BrandDetailDrawer';
 import { AdminUsersSection } from '@/components/admin/AdminUsersSection';
 import { UserDetailDrawer } from '@/components/admin/UserDetailDrawer';
 import { AdminAppActivitySection } from '@/components/admin/AdminAppActivitySection';
+import { AdminAutomationRulesSection } from '@/components/admin/AdminAutomationRulesSection';
 import { AdminGrowthToolsSection } from '@/components/admin/AdminGrowthToolsSection';
 import { getLocalCategories } from '@/lib/categoryStore';
 import { getAllOrdersForAdmin } from '@/lib/orderStore';
@@ -117,6 +118,7 @@ type AdminTab =
   | 'activity_monitoring'
   | 'management'
   | 'audit_log'
+  | 'automation_rules'
   | 'more';
 
 interface AdminStats {
@@ -142,7 +144,7 @@ export default function AdminDashboardScreen() {
   const [searchQuery, setSearchQuery] = useState('');
   const [directorySubTab, setDirectorySubTab] = useState<'brands' | 'users'>('brands');
   const [queuesSubTab, setQueuesSubTab] = useState<'brands' | 'deals'>('brands');
-  const [moreSubTab, setMoreSubTab] = useState<'menu' | 'reports' | 'audit_log' | 'activity'>('menu');
+  const [moreSubTab, setMoreSubTab] = useState<'menu' | 'reports' | 'audit_log' | 'activity' | 'automation_rules'>('menu');
   const [managementSubTab, setManagementSubTab] = useState<'users' | 'brands'>('users');
   const [reportsFilter, setReportsFilter] = useState<'all' | 'pending' | 'resolved' | 'dismissed'>('pending');
 
@@ -250,6 +252,11 @@ export default function AdminDashboardScreen() {
     }
     if (targetTab === 'activity_monitoring') {
       setMoreSubTab('activity');
+      setActiveTab('more');
+      return;
+    }
+    if (targetTab === 'automation_rules') {
+      setMoreSubTab('automation_rules');
       setActiveTab('more');
       return;
     }
@@ -1892,6 +1899,26 @@ export default function AdminDashboardScreen() {
               <Badge label="MARKETPLACE PREVIEW" variant="neutral" />
               <Badge label="PENDING APPROVAL" variant="warning" />
             </View>
+            {item.moderation_note ? (
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 6,
+                  backgroundColor: adminTheme.warningBg,
+                  borderWidth: 1,
+                  borderColor: 'rgba(245, 158, 11, 0.35)',
+                  borderRadius: radii.md,
+                  paddingHorizontal: 10,
+                  paddingVertical: 6,
+                  marginBottom: 8,
+                }}>
+                <Ionicons name="alert-circle-outline" size={14} color={adminTheme.warning} />
+                <Text style={{ flex: 1, color: '#FDE68A', fontSize: 12, fontWeight: '600' }}>
+                  {item.moderation_note}
+                </Text>
+              </View>
+            ) : null}
 
             {/* Consumer Deal Card Mockup */}
             <View style={styles.consumerCardPreview}>
@@ -2864,6 +2891,28 @@ export default function AdminDashboardScreen() {
       );
     }
 
+    if (moreSubTab === 'automation_rules') {
+      return (
+        <View style={{ flex: 1 }}>
+          <View style={styles.subviewHeader}>
+            <Pressable onPress={() => setMoreSubTab('menu')} style={styles.subviewBackBtn}>
+              <Ionicons name="arrow-back" size={18} color={adminTheme.neon} />
+              <Text style={styles.subviewBackText}>Back to Settings</Text>
+            </Pressable>
+            <Text style={styles.subviewHeaderTitle}>Automation Rules</Text>
+            <View style={{ width: 70 }} />
+          </View>
+          <AdminAutomationRulesSection
+            onSweepComplete={() => {
+              refetchDeals();
+              refetchStats();
+              refetchAllDeals();
+            }}
+          />
+        </View>
+      );
+    }
+
     return (
       <ScrollView
         style={styles.moreContainer}
@@ -2943,6 +2992,23 @@ export default function AdminDashboardScreen() {
               <Text style={styles.moreMenuItemTitle}>App Activity & Engagement</Text>
               <Text style={styles.moreMenuItemDesc}>
                 Live breakdown of brand posting, shopper claims, and traffic metrics
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={adminTheme.textMuted} />
+          </Pressable>
+
+          <View style={styles.moreItemDivider} />
+
+          <Pressable
+            style={styles.moreMenuItem}
+            onPress={() => setMoreSubTab('automation_rules')}>
+            <View style={[styles.moreMenuIconBox, { backgroundColor: adminTheme.neonLight }]}>
+              <Ionicons name="shield-checkmark-outline" size={20} color={adminTheme.neon} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.moreMenuItemTitle}>Automation Rules</Text>
+              <Text style={styles.moreMenuItemDesc}>
+                Configure auto-approve limits, duplicate guard, and banned words
               </Text>
             </View>
             <Ionicons name="chevron-forward" size={18} color={adminTheme.textMuted} />
@@ -3095,6 +3161,12 @@ export default function AdminDashboardScreen() {
 
         {/* Section: SYSTEM */}
         <Text style={styles.sidebarSectionTitle}>SYSTEM & LOGS</Text>
+        <SidebarNavItem
+          icon="shield-checkmark"
+          label="Automation Rules"
+          active={(activeTab === 'more' && moreSubTab === 'automation_rules') || activeTab === 'automation_rules'}
+          onPress={() => handleTabResetOrSwitch('automation_rules')}
+        />
         <SidebarNavItem
           icon="newspaper"
           label="Audit Log"
@@ -3527,7 +3599,7 @@ export default function AdminDashboardScreen() {
               />
             )}
 
-            {(activeTab === 'more' || activeTab === 'reports' || activeTab === 'audit_log' || activeTab === 'activity_monitoring') &&
+            {(activeTab === 'more' || activeTab === 'reports' || activeTab === 'audit_log' || activeTab === 'activity_monitoring' || activeTab === 'automation_rules') &&
               renderMore()}
           </View>
         </View>

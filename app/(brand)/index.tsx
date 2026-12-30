@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { Image } from 'expo-image';
 import { useQuery } from '@tanstack/react-query';
 import { useFocusEffect, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -318,7 +319,12 @@ export default function BrandDashboardScreen() {
       {/* ─── 1. TOP SEARCH & LOGO HEADER ─── */}
       <View style={styles.topBar}>
         <View style={styles.logoBox}>
-          <Text style={styles.logoText}>Jsale</Text>
+          <Image
+            source={require('../../assets/images/jsale-logo.png')}
+            style={styles.logoImg}
+            contentFit="contain"
+            accessibilityLabel="Jumble Sale"
+          />
         </View>
 
         <View style={styles.searchBarWrap}>
@@ -506,14 +512,19 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   logoBox: {
-    width: 48,
+    width: 88,
     height: 44,
     backgroundColor: '#000000',
     borderRadius: 8,
     borderWidth: 1,
     borderColor: '#1E2330',
+    paddingHorizontal: 6,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  logoImg: {
+    width: '100%',
+    height: 30,
   },
   logoText: {
     color: '#00FF66',

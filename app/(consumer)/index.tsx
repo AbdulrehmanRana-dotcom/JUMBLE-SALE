@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { Image } from 'expo-image';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -520,11 +521,14 @@ export default function ConsumerHomeScreen() {
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
-      {/* Header matching Screenshot 1 */}
+      {/* Header with official Jumble Sale logo */}
       <View style={styles.headerBar}>
-        <Text style={styles.brandTitleText}>
-          Jumble <Text style={{ color: '#00FF66' }}>Sale</Text>
-        </Text>
+        <Image
+          source={require('../../assets/images/jsale-logo.png')}
+          style={styles.brandLogoImg}
+          contentFit="contain"
+          accessibilityLabel="Jumble Sale"
+        />
         <View style={styles.headerActionsRow}>
           <Pressable
             style={styles.iconSquareBtn}
@@ -770,6 +774,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: spacing[4],
+  },
+  brandLogoImg: {
+    width: 122,
+    height: 44,
   },
   brandTitleText: {
     ...typography.h1,
